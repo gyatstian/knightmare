@@ -1,0 +1,25 @@
+# Knightmare
+
+A Tampermonkey userscript that adds quality-of-life features and cheats to chess.com, powered by a local Stockfish engine (one click download for the stockfish).
+
+## Quick download
+
+1. Install [Tampermonkey](https://www.tampermonkey.net/).
+2. Copy the repo and run:
+
+   ```sh
+   node build.mjs --install
+   ```
+
+3. Click **Install** or **Update** on the Tampermonkey page that opens.
+
+If you're not on Helium browser, you'll most likely need to use `node build.mjs --serve` and open the printed URL in your browser.
+
+## Features
+
+- **Sidebar** — flat chess.com-styled panel, toggled with `Alt+H`.
+- **Evaluation bar** — local Stockfish WASM, eval bar beside the board.
+- **Engine and depth** — bundled Stockfish models; depth 12–20.
+- **Eval presets** — Presets for how the stockfish engine plays.
+- **Move suggestion** — native chess.com arrow to suggest the best move from the stockfish.
+- **Local only** — engine and settings stay on your machine; only optional model downloads use the network.
