@@ -16,6 +16,33 @@
   let searchCands = new Map();
   let searchCandDepth = 0;
   let searchTop = null;
+  let tbToken = 0;
+  let tbFen = '';
+  let lastRawFen = '';
+
+  function publishSearch(topChanged) {
+    if (!searchTop) return;
+    if (evalEnabled && (evalFocus !== 'balanced' || topChanged)) {
+      const chosen = evalFocus === 'balanced'
+        ? searchTop
+        : pickCandidate(searchCands, searchFen, searchSide, evalFocus, focusCustom);
+      if (chosen) {
+        let val = chosen.val * (searchSide === 'w' ? 1 : -1);
+        if (chosen.type === 'mate') {
+          if (val === 0) val = searchSide === 'w' ? -999 : 999;
+          updateBar(null, val);
+        } else {
+          updateBar(val, null);
+        }
+      }
+    }
+    if (suggestEnabled && searchTop.move && (suggestFocus !== 'balanced' || topChanged)) {
+      const sc = suggestFocus === 'balanced'
+        ? searchTop
+        : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
+      if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
+    }
+  }
 
   function onEngineLine(line) {
     if (typeof line !== 'string') return;
@@ -29,22 +56,25 @@
     if (line.startsWith('bestmove')) {
       searching = false;
       stopSent = false;
-      const bm = line.split(/\s+/)[1] || '';
-      if (!bm || bm === '(none)' || bm === '0000') {
-        searchTop = null;
-        searchCands.clear();
-        clearSuggestion();
+      if (tbFen !== lastFen || !lastFen) {
+        const bm = line.split(/\s+/)[1] || '';
+        if (!bm || bm === '(none)' || bm === '0000') {
+          searchTop = null;
+          searchCands.clear();
+          clearSuggestion();
+        }
+        armAutoMove();
       }
-      armAutoMove();
       if (pendingFen && engineWanted()) startSearch();
       return;
     }
     if (searching && line.startsWith('info ')) {
-      if (searchFen !== lastFen) return;
+      if (searchFen !== lastFen || tbFen === lastFen) return;
       const m = / score (cp|mate) (-?\d+)/.exec(line);
       if (!m || / (lowerbound|upperbound)/.test(line)) return;
       const type = m[1], rawVal = parseInt(m[2], 10);
-      const pv = / pv (\S+)/.exec(line);
+      const pvMatch = / pv (.+)$/.exec(line);
+      const pv = pvMatch ? pvMatch[1].trim().split(/\s+/).filter(Boolean) : [];
       const mp = / multipv (\d+)/.exec(line);
       const rank = mp ? parseInt(mp[1], 10) : 1;
       const dm = / depth (\d+)/.exec(line);
@@ -55,30 +85,15 @@
         searchCands.clear();
       }
       const prev = searchCands.get(rank);
-      const cand = { type, val: rawVal, move: pv ? pv[1] : ((prev && prev.move) || '') };
+      const cand = {
+        type,
+        val: rawVal,
+        move: pv[0] || ((prev && prev.move) || ''),
+        pv: pv.length ? pv : ((prev && prev.pv) || []),
+      };
       searchCands.set(rank, cand);
       if (rank === 1) searchTop = cand;
-
-      if (evalEnabled && (evalFocus !== 'balanced' || rank === 1)) {
-        const chosen = evalFocus === 'balanced'
-          ? searchTop
-          : pickCandidate(searchCands, searchFen, searchSide, evalFocus, focusCustom);
-        if (chosen) {
-          let val = chosen.val * (searchSide === 'w' ? 1 : -1);
-          if (chosen.type === 'mate') {
-            if (val === 0) val = searchSide === 'w' ? -999 : 999;
-            updateBar(null, val);
-          } else {
-            updateBar(val, null);
-          }
-        }
-      }
-      if (suggestEnabled && searchTop && searchTop.move && (suggestFocus !== 'balanced' || rank === 1)) {
-        const sc = suggestFocus === 'balanced'
-          ? searchTop
-          : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
-        if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide);
-      }
+      publishSearch(rank === 1);
     }
   }
 
@@ -89,11 +104,12 @@
     searchSide = searchFen.split(' ')[1] || 'w';
     searching = true;
     stopSent = false;
+    tbFen = '';
     searchCandDepth = 0;
     searchCands.clear();
     searchTop = null;
-    const nerfSearch = autoPlay && humanize && nerf && autoPlan && autoPlan.fen === searchFen && autoPlan.nerf;
-    const need5 = nerfSearch ||
+    const eloOn = autoPlay && humanize && nerf;
+    const need5 =
       (evalEnabled && evalFocus !== 'balanced') ||
       (suggestEnabled && suggestFocus !== 'balanced') ||
       (autoPlay && suggestFocus !== 'balanced');
@@ -101,12 +117,99 @@
     let go = 'go depth ' + evalDepth;
     if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
       const left = autoPlan.deadline - performance.now();
-      const mtCap = nerfSearch ? 1200 : Math.min(1200, 300 + 40 * evalDepth);
+      const mtCap = Math.min(1200, 300 + 40 * evalDepth);
       go += ' movetime ' + Math.round(Math.max(80, Math.min(mtCap, left - 100)));
     }
+    worker.postMessage('setoption name UCI_LimitStrength value ' + (eloOn ? 'true' : 'false'));
+    if (eloOn) worker.postMessage('setoption name UCI_Elo value ' + nerfElo);
     worker.postMessage('setoption name MultiPV value ' + multi);
-    worker.postMessage('position fen ' + searchFen);
+    worker.postMessage('position fen ' + (lastFen === searchFen && lastRawFen ? lastRawFen : searchFen));
     worker.postMessage(go);
+  }
+
+  function tbViable(fen) {
+    if (autoPlay && humanize && nerf) return false;
+    const parts = fen.split(' ');
+    if (parts[2] && parts[2] !== '-') return false;
+    const b64 = focusBoard(fen);
+    return Boolean(b64) && pieceCount(b64) <= 7;
+  }
+
+  function tbMoveCand(m) {
+    const move = { move: m.uci || '', pv: m.uci ? [m.uci] : [] };
+    if (m.checkmate) return { ...move, type: 'mate', val: 1 };
+    if (m.stalemate) return { ...move, type: 'cp', val: 0 };
+    const dtm = typeof m.dtm === 'number' ? m.dtm : null;
+    let type = 'cp', val = 0;
+    if ((m.category === 'loss' || m.category === 'win') && dtm !== null) {
+      type = 'mate';
+      const moves = Math.max(1, Math.ceil((1 + Math.abs(dtm)) / 2));
+      val = m.category === 'loss' ? moves : -moves;
+    } else if (m.category === 'loss' || m.category === 'win') {
+      const d = Math.abs(m.dtz || 0);
+      val = m.category === 'loss' ? 10000 - d : -(10000 - d);
+    }
+    return { ...move, type, val };
+  }
+
+  function tbRootCand(data, bestMove) {
+    const c = { move: bestMove || '', pv: bestMove ? [bestMove] : [] };
+    if (data.stalemate) return { ...c, type: 'cp', val: 0 };
+    if (data.checkmate) return { ...c, type: 'mate', val: -1 };
+    const dtm = typeof data.dtm === 'number' ? data.dtm : null;
+    if ((data.category === 'win' || data.category === 'loss') && dtm !== null) {
+      const moves = Math.max(1, Math.ceil(Math.abs(dtm) / 2));
+      return { ...c, type: 'mate', val: data.category === 'win' ? moves : -moves };
+    }
+    if (data.category === 'win' || data.category === 'loss') {
+      const d = Math.abs(data.dtz || 0);
+      return { ...c, type: 'cp', val: (data.category === 'win' ? 1 : -1) * Math.max(1, 10000 - d) };
+    }
+    return { ...c, type: 'cp', val: 0 };
+  }
+
+  function applyTablebase(fen, data, token) {
+    if (token !== tbToken || fen !== lastFen) return;
+    const side = fen.split(' ')[1] || 'w';
+    searchFen = fen;
+    searchSide = side;
+    searchCandDepth = 99;
+    searchCands.clear();
+    const moves = Array.isArray(data.moves) ? data.moves : [];
+    for (let i = 0; i < Math.min(8, moves.length); i++) {
+      const c = tbMoveCand(moves[i]);
+      if (!c.move) continue;
+      searchCands.set(i + 1, c);
+    }
+    searchTop = searchCands.get(1) || null;
+    const root = tbRootCand(data, searchTop ? searchTop.move : '');
+    if (searchTop) publishSearch(true);
+    else {
+      if (evalEnabled) {
+        const val = root.val * (side === 'w' ? 1 : -1);
+        if (root.type === 'mate') updateBar(null, val); else updateBar(val, null);
+      }
+      if (suggestEnabled) clearSuggestion();
+    }
+    armAutoMove();
+  }
+
+  function requestTablebase(fen, token) {
+    const qfen = lastFen === fen && lastRawFen ? lastRawFen : fen;
+    const url = 'https://tablebase.lichess.ovh/standard?fen=' + encodeURIComponent(qfen);
+    gmRequest(url, 'text').then((txt) => {
+      if (token !== tbToken || fen !== lastFen) return;
+      const data = JSON.parse(txt);
+      if (!data || data.category === 'unknown' || !Array.isArray(data.moves)) throw new Error('bad tablebase');
+      applyTablebase(fen, data, token);
+    }).catch(() => {
+      if (token !== tbToken || fen !== lastFen) return;
+      tbFen = '';
+      pendingFen = fen;
+      if (!engineReady || !worker) { ensureEngine(); return; }
+      if (searching) return;
+      startSearch();
+    });
   }
 
   function teardownEngine() {
@@ -128,6 +231,8 @@
     engineLoading = false;
     searching = false;
     stopSent = false;
+    tbToken++;
+    tbFen = '';
     searchFen = '';
     pendingFen = '';
     searchCands.clear();
@@ -185,6 +290,24 @@
   }
 
   function requestEval(fen) {
+    if (tbViable(fen)) {
+      const token = ++tbToken;
+      tbFen = fen;
+      pendingFen = '';
+      searchFen = fen;
+      searchSide = fen.split(' ')[1] || 'w';
+      searchCandDepth = 0;
+      searchCands.clear();
+      searchTop = null;
+      if (searching && !stopSent) {
+        stopSent = true;
+        worker.postMessage('stop');
+      }
+      requestTablebase(fen, token);
+      return;
+    }
+    tbToken++;
+    tbFen = '';
     pendingFen = fen;
     if (!engineReady || !worker) {
       ensureEngine();
@@ -224,11 +347,13 @@
   }
 
   function evalTick() {
-    if (!engineWanted()) {
+    if (!engineWanted() && !threatEnabled) {
       cancelAutoMove();
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
+      clearThreats();
       lastFen = '';
+      lastRawFen = '';
       return;
     }
     const board = findBoard();
@@ -236,7 +361,9 @@
       cancelAutoMove();
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
+      clearThreats();
       lastFen = '';
+      lastRawFen = '';
       return;
     }
     if (evalEnabled) {
@@ -249,16 +376,23 @@
     if (!fen) {
       cancelAutoMove();
       clearSuggestion();
+      clearThreats();
       lastFen = '';
+      lastRawFen = '';
       return;
     }
     if (fen !== lastFen) {
       lastFen = fen;
+      lastRawFen = rawFen(board) || fen;
       clearSuggestion();
+      clearThreats();
       onFenChanged(fen);
       if (evalEnabled || suggestEnabled || autoPlan) requestEval(fen);
+      if (threatEnabled) ensureThreats(board, fen);
       return;
     }
+    if (threatEnabled) ensureThreats(board, fen);
+    else clearThreats();
     if (autoPlay && !autoPlan) {
       const side = fen.split(' ')[1] || 'w';
       if (canAutoPlay(board, side)) {

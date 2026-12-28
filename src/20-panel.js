@@ -157,6 +157,36 @@
     }
     .pick:hover { background: #3d3a36; }
     .pick:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
+    .opt input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: #81b64c; cursor: pointer; }
+    .opt b {
+      flex: none;
+      width: 36px;
+      text-align: right;
+      font: 600 12px/1 "Chess Sans", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .minfo {
+      margin: 2px 12px 6px 16px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #32302e;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .minfo[hidden] { display: none; }
+    .minfo .mline { display: flex; align-items: baseline; gap: 8px; }
+    .minfo .mmove { font-weight: 700; }
+    .minfo .mscore { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; color: #81b64c; }
+    .minfo .mreason { margin-top: 2px; font-size: 11px; color: rgba(255, 255, 255, .55); }
+    .minfo .mreason:empty { display: none; }
+    .minfo .mpv {
+      margin-top: 4px;
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: rgba(255, 255, 255, .68);
+      overflow-wrap: anywhere;
+    }
+    .minfo .mpv:empty { display: none; }
 
     .fcustom { padding: 2px 8px 4px; }
     .fcustom[hidden] { display: none; }
@@ -291,14 +321,22 @@
   let open = false;
   let rowEl = null;
   let suggestRowEl = null;
+  let threatRowEl = null;
   let autoRowEl = null;
   let humanizeRowEl = null;
   let autoSpeedOpt = null;
   let autoSpeedSel = null;
   let nerfRowEl = null;
-  let nerfModeOpt = null;
-  let nerfModeSel = null;
+  let nerfEloOpt = null;
+  let nerfEloSel = null;
+  let nerfEloVal = null;
   let depthSel = null;
+  let moveInfoEl = null;
+  let moveNameEl = null;
+  let moveScoreEl = null;
+  let moveReasonEl = null;
+  let movePvEl = null;
+  let moveInfo = null;
 
   function buildPanel() {
     host = document.createElement('div');
@@ -348,6 +386,16 @@
             <span class="lbl">Move suggestion</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
+          <button class="row" type="button" role="switch" data-k="threat" aria-checked="${threatEnabled}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Threats</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
           <label class="opt">
             <span class="lbl">Move preset</span>
             <select class="pick suggest-focus" aria-label="Move preset"></select>
@@ -357,6 +405,11 @@
             <label class="frow" data-k="saf"><span>Safety</span><input type="range" min="0" max="100" step="5"><b></b></label>
             <label class="frow" data-k="sim"><span>Simplify</span><input type="range" min="0" max="100" step="5"><b></b></label>
             <label class="frow" data-k="tol"><span>Max risk</span><input type="range" min="10" max="100" step="5"><b></b></label>
+          </div>
+          <div class="minfo" hidden>
+            <div class="mline"><b class="mmove"></b><span class="mscore"></span></div>
+            <div class="mreason"></div>
+            <div class="mpv"></div>
           </div>
           <button class="row" type="button" role="switch" data-k="auto" aria-checked="${autoPlay}">
             <span class="ico">
@@ -390,9 +443,10 @@
             <span class="lbl">Nerf yourself</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
-          <label class="opt nerf-mode">
-            <span class="lbl">Nerf mode</span>
-            <select class="pick nerf-mode-sel" aria-label="Nerf mode"></select>
+          <label class="opt nerf-elo">
+            <span class="lbl">Target Elo</span>
+            <input type="range" class="elo" min="1320" max="3190" step="10" aria-label="Target Elo">
+            <b class="elo-val"></b>
           </label>
           <label class="opt">
             <span class="lbl">Depth</span>
@@ -405,6 +459,8 @@
     rowEl.addEventListener('click', () => setEvalEnabled(!evalEnabled));
     suggestRowEl = root.querySelector('.row[data-k="suggest"]');
     suggestRowEl.addEventListener('click', () => setSuggestEnabled(!suggestEnabled));
+    threatRowEl = root.querySelector('.row[data-k="threat"]');
+    threatRowEl.addEventListener('click', () => setThreatEnabled(!threatEnabled));
     autoRowEl = root.querySelector('.row[data-k="auto"]');
     autoRowEl.addEventListener('click', () => setAutoPlay(!autoPlay));
     humanizeRowEl = root.querySelector('.row[data-k="humanize"]');
@@ -421,16 +477,13 @@
     autoSpeedSel.addEventListener('change', () => setAutoSpeed(autoSpeedSel.value));
     nerfRowEl = root.querySelector('.row[data-k="nerf"]');
     nerfRowEl.addEventListener('click', () => setNerf(!nerf));
-    nerfModeOpt = root.querySelector('.nerf-mode');
-    nerfModeSel = root.querySelector('.nerf-mode-sel');
-    for (const [id, mode] of Object.entries(NERF_MODES)) {
-      const o = document.createElement('option');
-      o.value = id;
-      o.textContent = mode.label;
-      nerfModeSel.appendChild(o);
-    }
-    nerfModeSel.value = nerfMode;
-    nerfModeSel.addEventListener('change', () => setNerfMode(nerfModeSel.value));
+    nerfEloOpt = root.querySelector('.nerf-elo');
+    nerfEloSel = root.querySelector('.elo');
+    nerfEloVal = root.querySelector('.elo-val');
+    nerfEloSel.value = String(nerfElo);
+    nerfEloVal.textContent = String(nerfElo);
+    nerfEloSel.addEventListener('input', () => { nerfEloVal.textContent = nerfEloSel.value; });
+    nerfEloSel.addEventListener('change', () => setNerfElo(nerfEloSel.value));
     syncAutoRows();
 
     depthSel = root.querySelector('.depth');
@@ -489,12 +542,64 @@
     renderModels();
     refreshReady();
 
+    moveInfoEl = root.querySelector('.minfo');
+    moveNameEl = root.querySelector('.mmove');
+    moveScoreEl = root.querySelector('.mscore');
+    moveReasonEl = root.querySelector('.mreason');
+    movePvEl = root.querySelector('.mpv');
+    paintMoveInfo();
+
     root.querySelector('.close').addEventListener('click', () => {
       open = false;
       host.style.display = 'none';
     });
 
     document.documentElement.appendChild(host);
+  }
+
+  function setMoveInfo(cand, fen, side) {
+    if (!cand || !cand.move) {
+      moveInfo = null;
+      paintMoveInfo();
+      return;
+    }
+    const reasons = [];
+    const b64 = fen ? focusBoard(fen) : null;
+    const feat = b64 && cand.move.length >= 4 ? focusFeatures(cand.move, b64, side, 0) : null;
+    if (feat) {
+      if (feat.isCastling) reasons.push('castles');
+      if (feat.isSacrifice) reasons.push('sacrifice');
+      else if (feat.isCapture && !feat.isQueenTrade && feat.capVal >= 3) reasons.push('wins piece');
+      if (feat.givesCheck) reasons.push('check');
+    }
+    const pv = cand.pv && cand.pv.length ? cand.pv : [cand.move];
+    moveInfo = {
+      move: cand.move,
+      score: moveScore(cand),
+      reason: reasons.join(' · '),
+      pv: pv.join(' '),
+    };
+    paintMoveInfo();
+  }
+
+  function moveScore(cand) {
+    if (cand.type === 'mate') {
+      return (cand.val > 0 ? '#' : '-#') + Math.abs(cand.val);
+    }
+    const ev = cand.val / 100;
+    const abs = Math.abs(ev);
+    const txt = abs >= 10 ? String(Math.round(abs)) : abs.toFixed(1);
+    return (ev > 0 ? '+' : ev < 0 ? '-' : '') + txt;
+  }
+
+  function paintMoveInfo() {
+    if (!moveInfoEl) return;
+    moveInfoEl.hidden = !moveInfo;
+    if (!moveInfo) return;
+    moveNameEl.textContent = moveInfo.move;
+    moveScoreEl.textContent = moveInfo.score;
+    moveReasonEl.textContent = moveInfo.reason;
+    movePvEl.textContent = moveInfo.pv;
   }
 
   function togglePanel() {

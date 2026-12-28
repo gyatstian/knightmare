@@ -1,14 +1,15 @@
 // ==UserScript==
 // @name         Knightmare
 // @namespace    knightmare
-// @version      0.9.2
-// @description  Chess.com QoL sidebar, evaluation bar, move suggestions and humanized auto-play with optional nerfing. Alt+H to toggle.
+// @version      0.10.0
+// @description  Chess.com QoL sidebar, evaluation bar, 7-piece tablebase, move suggestions, threat overlay and Elo-targeted humanized auto-play. Alt+H to toggle.
 // @match        https://www.chess.com/*
 // @run-at       document-end
 // @noframes
 // @resource     stockfish https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-lite-single.js
 // @resource     stockfish-wasm https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-lite-single.wasm
 // @connect      unpkg.com
+// @connect      tablebase.lichess.ovh
 // @grant        GM_getResourceText
 // @grant        GM_getResourceURL
 // @grant        GM_getValue
@@ -45,11 +46,14 @@
 
   let evalEnabled = GM_getValue('evalBar', true);
   let suggestEnabled = GM_getValue('suggest', true);
+  let threatEnabled = Boolean(GM_getValue('threats', false));
   let autoPlay = Boolean(GM_getValue('autoPlay', false));
   let humanize = Boolean(GM_getValue('humanize', true));
   let autoSpeed = GM_getValue('autoSpeed', 'balanced');
   let nerf = Boolean(GM_getValue('nerf', false));
-  let nerfMode = GM_getValue('nerfMode', 'slight');
+  let nerfElo = Math.round(Number(GM_getValue('nerfElo', 1600)) / 10) * 10;
+  if (!Number.isFinite(nerfElo)) nerfElo = 1600;
+  nerfElo = Math.min(3190, Math.max(1320, nerfElo));
   let selectedModel = GM_getValue('model', DEFAULT_MODEL);
   if (!MODELS[selectedModel]) selectedModel = DEFAULT_MODEL;
   let evalDepth = Number(GM_getValue('depth', 16));
@@ -791,6 +795,36 @@
     }
     .pick:hover { background: #3d3a36; }
     .pick:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
+    .opt input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: #81b64c; cursor: pointer; }
+    .opt b {
+      flex: none;
+      width: 36px;
+      text-align: right;
+      font: 600 12px/1 "Chess Sans", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .minfo {
+      margin: 2px 12px 6px 16px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #32302e;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .minfo[hidden] { display: none; }
+    .minfo .mline { display: flex; align-items: baseline; gap: 8px; }
+    .minfo .mmove { font-weight: 700; }
+    .minfo .mscore { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; color: #81b64c; }
+    .minfo .mreason { margin-top: 2px; font-size: 11px; color: rgba(255, 255, 255, .55); }
+    .minfo .mreason:empty { display: none; }
+    .minfo .mpv {
+      margin-top: 4px;
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: rgba(255, 255, 255, .68);
+      overflow-wrap: anywhere;
+    }
+    .minfo .mpv:empty { display: none; }
 
     .fcustom { padding: 2px 8px 4px; }
     .fcustom[hidden] { display: none; }
@@ -925,14 +959,22 @@
   let open = false;
   let rowEl = null;
   let suggestRowEl = null;
+  let threatRowEl = null;
   let autoRowEl = null;
   let humanizeRowEl = null;
   let autoSpeedOpt = null;
   let autoSpeedSel = null;
   let nerfRowEl = null;
-  let nerfModeOpt = null;
-  let nerfModeSel = null;
+  let nerfEloOpt = null;
+  let nerfEloSel = null;
+  let nerfEloVal = null;
   let depthSel = null;
+  let moveInfoEl = null;
+  let moveNameEl = null;
+  let moveScoreEl = null;
+  let moveReasonEl = null;
+  let movePvEl = null;
+  let moveInfo = null;
 
   function buildPanel() {
     host = document.createElement('div');
@@ -982,6 +1024,16 @@
             <span class="lbl">Move suggestion</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
+          <button class="row" type="button" role="switch" data-k="threat" aria-checked="${threatEnabled}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Threats</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
           <label class="opt">
             <span class="lbl">Move preset</span>
             <select class="pick suggest-focus" aria-label="Move preset"></select>
@@ -991,6 +1043,11 @@
             <label class="frow" data-k="saf"><span>Safety</span><input type="range" min="0" max="100" step="5"><b></b></label>
             <label class="frow" data-k="sim"><span>Simplify</span><input type="range" min="0" max="100" step="5"><b></b></label>
             <label class="frow" data-k="tol"><span>Max risk</span><input type="range" min="10" max="100" step="5"><b></b></label>
+          </div>
+          <div class="minfo" hidden>
+            <div class="mline"><b class="mmove"></b><span class="mscore"></span></div>
+            <div class="mreason"></div>
+            <div class="mpv"></div>
           </div>
           <button class="row" type="button" role="switch" data-k="auto" aria-checked="${autoPlay}">
             <span class="ico">
@@ -1024,9 +1081,10 @@
             <span class="lbl">Nerf yourself</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
-          <label class="opt nerf-mode">
-            <span class="lbl">Nerf mode</span>
-            <select class="pick nerf-mode-sel" aria-label="Nerf mode"></select>
+          <label class="opt nerf-elo">
+            <span class="lbl">Target Elo</span>
+            <input type="range" class="elo" min="1320" max="3190" step="10" aria-label="Target Elo">
+            <b class="elo-val"></b>
           </label>
           <label class="opt">
             <span class="lbl">Depth</span>
@@ -1039,6 +1097,8 @@
     rowEl.addEventListener('click', () => setEvalEnabled(!evalEnabled));
     suggestRowEl = root.querySelector('.row[data-k="suggest"]');
     suggestRowEl.addEventListener('click', () => setSuggestEnabled(!suggestEnabled));
+    threatRowEl = root.querySelector('.row[data-k="threat"]');
+    threatRowEl.addEventListener('click', () => setThreatEnabled(!threatEnabled));
     autoRowEl = root.querySelector('.row[data-k="auto"]');
     autoRowEl.addEventListener('click', () => setAutoPlay(!autoPlay));
     humanizeRowEl = root.querySelector('.row[data-k="humanize"]');
@@ -1055,16 +1115,13 @@
     autoSpeedSel.addEventListener('change', () => setAutoSpeed(autoSpeedSel.value));
     nerfRowEl = root.querySelector('.row[data-k="nerf"]');
     nerfRowEl.addEventListener('click', () => setNerf(!nerf));
-    nerfModeOpt = root.querySelector('.nerf-mode');
-    nerfModeSel = root.querySelector('.nerf-mode-sel');
-    for (const [id, mode] of Object.entries(NERF_MODES)) {
-      const o = document.createElement('option');
-      o.value = id;
-      o.textContent = mode.label;
-      nerfModeSel.appendChild(o);
-    }
-    nerfModeSel.value = nerfMode;
-    nerfModeSel.addEventListener('change', () => setNerfMode(nerfModeSel.value));
+    nerfEloOpt = root.querySelector('.nerf-elo');
+    nerfEloSel = root.querySelector('.elo');
+    nerfEloVal = root.querySelector('.elo-val');
+    nerfEloSel.value = String(nerfElo);
+    nerfEloVal.textContent = String(nerfElo);
+    nerfEloSel.addEventListener('input', () => { nerfEloVal.textContent = nerfEloSel.value; });
+    nerfEloSel.addEventListener('change', () => setNerfElo(nerfEloSel.value));
     syncAutoRows();
 
     depthSel = root.querySelector('.depth');
@@ -1123,12 +1180,64 @@
     renderModels();
     refreshReady();
 
+    moveInfoEl = root.querySelector('.minfo');
+    moveNameEl = root.querySelector('.mmove');
+    moveScoreEl = root.querySelector('.mscore');
+    moveReasonEl = root.querySelector('.mreason');
+    movePvEl = root.querySelector('.mpv');
+    paintMoveInfo();
+
     root.querySelector('.close').addEventListener('click', () => {
       open = false;
       host.style.display = 'none';
     });
 
     document.documentElement.appendChild(host);
+  }
+
+  function setMoveInfo(cand, fen, side) {
+    if (!cand || !cand.move) {
+      moveInfo = null;
+      paintMoveInfo();
+      return;
+    }
+    const reasons = [];
+    const b64 = fen ? focusBoard(fen) : null;
+    const feat = b64 && cand.move.length >= 4 ? focusFeatures(cand.move, b64, side, 0) : null;
+    if (feat) {
+      if (feat.isCastling) reasons.push('castles');
+      if (feat.isSacrifice) reasons.push('sacrifice');
+      else if (feat.isCapture && !feat.isQueenTrade && feat.capVal >= 3) reasons.push('wins piece');
+      if (feat.givesCheck) reasons.push('check');
+    }
+    const pv = cand.pv && cand.pv.length ? cand.pv : [cand.move];
+    moveInfo = {
+      move: cand.move,
+      score: moveScore(cand),
+      reason: reasons.join(' · '),
+      pv: pv.join(' '),
+    };
+    paintMoveInfo();
+  }
+
+  function moveScore(cand) {
+    if (cand.type === 'mate') {
+      return (cand.val > 0 ? '#' : '-#') + Math.abs(cand.val);
+    }
+    const ev = cand.val / 100;
+    const abs = Math.abs(ev);
+    const txt = abs >= 10 ? String(Math.round(abs)) : abs.toFixed(1);
+    return (ev > 0 ? '+' : ev < 0 ? '-' : '') + txt;
+  }
+
+  function paintMoveInfo() {
+    if (!moveInfoEl) return;
+    moveInfoEl.hidden = !moveInfo;
+    if (!moveInfo) return;
+    moveNameEl.textContent = moveInfo.move;
+    moveScoreEl.textContent = moveInfo.score;
+    moveReasonEl.textContent = moveInfo.reason;
+    movePvEl.textContent = moveInfo.pv;
   }
 
   function togglePanel() {
@@ -1406,6 +1515,7 @@
   /* ------------------------------------------------------------------ */
 
   const SUGGEST_TAG = 'knightmare-suggest';
+  const THREAT_TAG = 'knightmare-threat';
   let suggestBoard = null;
   let suggestFen = '';
   let suggestUci = '';
@@ -1439,7 +1549,10 @@
 
   function isSuggestMark(m, uci) {
     if (!m) return false;
-    if (m.tags && typeof m.tags.includes === 'function' && m.tags.includes(SUGGEST_TAG)) return true;
+    if (m.tags && typeof m.tags.includes === 'function') {
+      if (m.tags.includes(SUGGEST_TAG)) return true;
+      if (m.tags.includes(THREAT_TAG)) return false;
+    }
     const from = uci ? uci.slice(0, 2) : '';
     const to = uci ? uci.slice(2, 4) : '';
     return Boolean(from && to && m.type === 'arrow' && m.data && m.data.from === from && m.data.to === to);
@@ -1475,7 +1588,7 @@
     } catch (_) {}
   }
 
-  function clearSuggestion() {
+  function clearSuggestionMarks() {
     if (!suggestBoard && !suggestUci && !suggestMark && !suggestFen) return;
     const boards = [];
     if (suggestBoard) boards.push(suggestBoard);
@@ -1492,11 +1605,16 @@
     suggestMark = null;
   }
 
+  function clearSuggestion() {
+    clearSuggestionMarks();
+    setMoveInfo(null);
+  }
+
   function addSuggestion(board, fen, uci, side) {
     const game = getGame(board);
     const mk = game && game.markings;
     if (!mk || typeof mk.addOne !== 'function') return;
-    clearSuggestion();
+    clearSuggestionMarks();
     try {
       suggestMark = mk.addOne({
         type: 'arrow',
@@ -1516,7 +1634,7 @@
     }
   }
 
-  function setSuggestion(fen, uci, side) {
+  function setSuggestion(fen, uci, side, cand) {
     if (!suggestEnabled || !uci || uci.length < 4) {
       clearSuggestion();
       return;
@@ -1527,8 +1645,13 @@
       clearSuggestion();
       return;
     }
-    if (suggestFen === fen && suggestUci === uci && suggestBoard === board) return;
+    const info = cand || { move: uci, pv: [uci] };
+    if (suggestFen === fen && suggestUci === uci && suggestBoard === board) {
+      setMoveInfo(info, fen, side);
+      return;
+    }
     addSuggestion(board, fen, uci, side);
+    setMoveInfo(info, fen, side);
   }
 
   function ensureSuggestion(board, fen) {
@@ -1545,7 +1668,7 @@
     const mk = game && game.markings;
     if (!mk || typeof mk.addOne !== 'function' || hasSuggestMark(mk, suggestUci)) return;
     const uci = suggestUci, side = suggestSide;
-    clearSuggestion();
+    clearSuggestionMarks();
     addSuggestion(board, fen, uci, side);
   }
 
@@ -1559,6 +1682,119 @@
     } else {
       refreshEval();
     }
+    evalTick();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /*  Threat / hanging-piece overlay                                     */
+  /* ------------------------------------------------------------------ */
+
+  let threatBoard = null;
+  let threatFen = '';
+  let threatApplied = false;
+  let threatMarks = [];
+
+  function isThreatMark(m) {
+    return Boolean(m && m.tags && typeof m.tags.includes === 'function' && m.tags.includes(THREAT_TAG));
+  }
+
+  function clearThreats() {
+    if (!threatBoard && !threatFen && !threatApplied && !threatMarks.length) return;
+    const boards = [];
+    if (threatBoard) boards.push(threatBoard);
+    const board = findBoard();
+    if (board && !boards.includes(board)) boards.push(board);
+    for (const b of boards) {
+      const game = getGame(b);
+      const mk = game && game.markings;
+      if (!mk || typeof mk.removeOne !== 'function') continue;
+      try {
+        if (typeof mk.getAll === 'function') {
+          for (const m of (mk.getAll() || [])) if (isThreatMark(m)) mk.removeOne(m.key ?? m);
+        }
+      } catch (_) {}
+      for (const m of threatMarks) {
+        try { mk.removeOne(m.key ?? m); } catch (_) {}
+      }
+    }
+    threatBoard = null;
+    threatFen = '';
+    threatApplied = false;
+    threatMarks = [];
+  }
+
+  function squareName(idx) {
+    return String.fromCharCode(97 + (idx % 8)) + (8 - Math.floor(idx / 8));
+  }
+
+  function threatSpec(fen) {
+    const b64 = focusBoard(fen);
+    if (!b64) return null;
+    const side = fen.split(' ')[1] || 'w';
+    const ownWhite = side === 'w';
+    const out = [];
+    for (let i = 0; i < 64; i++) {
+      const ch = b64[i];
+      if (ch === '.' || ch.toLowerCase() === 'k') continue;
+      const white = ch === ch.toUpperCase();
+      if (white === ownWhite) {
+        if (focusSeeCapture(b64, i, !ownWhite) > 0) {
+          out.push({ type: 'circle', square: squareName(i) });
+        }
+      } else if (focusSeeCapture(b64, i, ownWhite) > 0) {
+        const atk = focusLeastAttacker(b64, i, ownWhite);
+        if (atk) out.push({ type: 'arrow', from: squareName(atk.idx), to: squareName(i) });
+        else out.push({ type: 'circle', square: squareName(i) });
+      }
+    }
+    return out;
+  }
+
+  function hasThreatMarks(mk) {
+    if (!threatMarks.length) return true;
+    try {
+      if (typeof mk.getAll === 'function') {
+        let n = 0;
+        for (const m of (mk.getAll() || [])) if (isThreatMark(m)) n++;
+        return n >= threatMarks.length;
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  function addThreatMarks(board, fen) {
+    const game = getGame(board);
+    const mk = game && game.markings;
+    if (!mk || typeof mk.addOne !== 'function') return;
+    clearThreats();
+    threatBoard = board;
+    threatFen = fen;
+    threatApplied = true;
+    const spec = threatSpec(fen) || [];
+    for (const s of spec) {
+      try {
+        const mark = s.type === 'arrow'
+          ? mk.addOne({ type: 'arrow', tags: ['Arrows', THREAT_TAG], data: { from: s.from, to: s.to } })
+          : mk.addOne({ type: 'circle', tags: ['Circles', THREAT_TAG], data: { square: s.square } });
+        if (mark) threatMarks.push(mark);
+      } catch (_) {}
+    }
+  }
+
+  function ensureThreats(board, fen) {
+    if (!threatEnabled) return;
+    const game = getGame(board);
+    const mk = game && game.markings;
+    if (!mk || typeof mk.addOne !== 'function') return;
+    if (threatBoard === board && threatFen === fen && threatApplied && hasThreatMarks(mk)) return;
+    addThreatMarks(board, fen);
+  }
+
+  function setThreatEnabled(on) {
+    threatEnabled = Boolean(on);
+    GM_setValue('threats', threatEnabled);
+    if (threatRowEl) threatRowEl.setAttribute('aria-checked', String(threatEnabled));
+    if (!threatEnabled) clearThreats();
     evalTick();
   }
 
@@ -1578,13 +1814,6 @@
   let prevSide = '';
   let lastMovedTo = '';
   let lastOppCaptured = false;
-  let autoMovesSinceNerf = 99;
-
-  const NERF_MODES = {
-    slight: { label: 'Nerf slightly', chance: 0.06, cooldown: 5, min: 35, max: 95, target: 60, spread: 25 },
-    dumbass: { label: 'Dumbass mode', chance: 0.16, cooldown: 2, min: 45, max: 140, target: 95, spread: 40 },
-  };
-  if (!NERF_MODES[nerfMode]) nerfMode = 'slight';
 
   const AUTO_SPEEDS = {
     slow: { label: 'Slow', scale: 2.15, sigma: 0.34, capture: 1200, capVal: 45, ponder: 0.20, longMul: 1.25, quick: 3200 },
@@ -1677,7 +1906,6 @@
       autoPace = 1;
       autoLastThink = 0;
       autoMovesSinceLong = 0;
-      autoMovesSinceNerf = 99;
     }
 
     const rem = playerClockMs(side);
@@ -1716,15 +1944,6 @@
       autoMovesSinceLong++;
     }
 
-    autoMovesSinceNerf++;
-    const nm = nerf ? (NERF_MODES[nerfMode] || NERF_MODES.slight) : null;
-    const nerfTurn = Boolean(nm) && !forced && !recapture && ply >= 4 &&
-      autoMovesSinceNerf >= nm.cooldown && Math.random() < nm.chance;
-    if (nerfTurn) {
-      autoMovesSinceNerf = 0;
-      T *= 1.25;
-    }
-
     const clockCap = rem === null ? 4500 : Math.max(60, Math.min(rem * 0.12, rem - 300));
     T = Math.min(T, clockCap);
     T = Math.max(60, Math.round(T));
@@ -1732,7 +1951,7 @@
     const tol = Math.max(8, Math.min(32, Math.round(8 + 0.011 * (T - 350))));
     const startAt = performance.now();
     const maxT = Math.max(T, Math.min(clockCap, tc.ceil * speed.scale));
-    return { fen, side, startAt, deadline: startAt + T, maxDeadline: startAt + maxT, tol, forced, recapture, nerf: nerfTurn };
+    return { fen, side, startAt, deadline: startAt + T, maxDeadline: startAt + maxT, tol, forced, recapture };
   }
 
   function captureDeadline(plan, uci) {
@@ -1748,27 +1967,6 @@
     return Math.min(plan.startAt + Math.round(ms), plan.maxDeadline);
   }
 
-  function pickNerfMove(plan) {
-    const nm = NERF_MODES[nerfMode];
-    if (!nerf || !nm || !humanize || !plan || !plan.nerf || !searchTop || !searchTop.move || searchTop.type !== 'cp') return '';
-    if (plan.forced || plan.recapture) return '';
-    const pool = [];
-    for (const c of searchCands.values()) {
-      if (!c || !c.move || c.type !== 'cp' || c.move === searchTop.move) continue;
-      const loss = searchTop.val - c.val;
-      if (loss >= nm.min && loss <= nm.max) {
-        pool.push({ move: c.move, weight: Math.exp(-Math.abs(loss - nm.target) / nm.spread) });
-      }
-    }
-    if (!pool.length) return '';
-    let r = Math.random() * pool.reduce((sum, x) => sum + x.weight, 0);
-    for (const x of pool) {
-      r -= x.weight;
-      if (r <= 0) return x.move;
-    }
-    return pool[0].move;
-  }
-
   function pickAutoMove(plan) {
     if (!searchTop || !searchTop.move) return '';
     let pick = searchTop;
@@ -1776,8 +1974,6 @@
       const styled = pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
       if (styled && styled.move) pick = styled;
     }
-    const nerfed = pickNerfMove(plan);
-    if (nerfed) return nerfed;
     if (!humanize || suggestFocus !== 'balanced' || !plan) return pick.move || '';
     if (pick.type === 'mate' || plan.forced || plan.recapture) return pick.move || '';
     const tol = plan.tol || 10;
@@ -1839,10 +2035,6 @@
     autoTimer = setTimeout(() => {
       autoTimer = 0;
       if (plan !== autoPlan || autoDoneFen === plan.fen) return;
-      if (plan.nerf && !pickNerfMove(plan) && searching && performance.now() < plan.maxDeadline) {
-        scheduleAutoDeadline(80);
-        return;
-      }
       const uci = pickAutoMove(plan);
       if (!uci) return;
       const capTarget = captureDeadline(plan, uci);
@@ -1876,7 +2068,7 @@
     prevBoard64 = board64;
     prevSide = side;
     if (autoPlay && board && canAutoPlay(board, side)) {
-      autoPlan = humanize ? makePlan(board, fen, side) : { fen, side, deadline: 0, tol: 10, forced: false, recapture: false, nerf: false };
+      autoPlan = humanize ? makePlan(board, fen, side) : { fen, side, deadline: 0, tol: 10, forced: false, recapture: false };
       if (humanize) scheduleAutoDeadline();
     }
   }
@@ -1952,7 +2144,7 @@
     if (humanizeRowEl) humanizeRowEl.hidden = !autoPlay;
     if (autoSpeedOpt) autoSpeedOpt.hidden = !autoPlay || !humanize;
     if (nerfRowEl) nerfRowEl.hidden = !autoPlay || !humanize;
-    if (nerfModeOpt) nerfModeOpt.hidden = !autoPlay || !humanize || !nerf;
+    if (nerfEloOpt) nerfEloOpt.hidden = !autoPlay || !humanize || !nerf;
   }
 
   function setAutoPlay(on) {
@@ -1979,6 +2171,7 @@
     if (autoPlay) {
       cancelAutoMove();
       autoDoneFen = '';
+      refreshEval();
       evalTick();
     }
   }
@@ -1988,22 +2181,25 @@
     GM_setValue('nerf', nerf);
     if (nerfRowEl) nerfRowEl.setAttribute('aria-checked', String(nerf));
     syncAutoRows();
-    if (nerf) autoMovesSinceNerf = 99;
     if (autoPlay && humanize) {
       cancelAutoMove();
       autoDoneFen = '';
+      refreshEval();
       evalTick();
     }
   }
 
-  function setNerfMode(value) {
-    if (!NERF_MODES[value] || nerfMode === value) return;
-    nerfMode = value;
-    GM_setValue('nerfMode', value);
-    if (nerfModeSel) nerfModeSel.value = value;
+  function setNerfElo(value) {
+    const n = Math.min(3190, Math.max(1320, Math.round(Number(value) / 10) * 10));
+    if (!Number.isFinite(n) || nerfElo === n) return;
+    nerfElo = n;
+    GM_setValue('nerfElo', n);
+    if (nerfEloSel) nerfEloSel.value = String(n);
+    if (nerfEloVal) nerfEloVal.textContent = String(n);
     if (autoPlay && humanize && nerf) {
       cancelAutoMove();
       autoDoneFen = '';
+      refreshEval();
       evalTick();
     }
   }
@@ -2038,6 +2234,33 @@
   let searchCands = new Map();
   let searchCandDepth = 0;
   let searchTop = null;
+  let tbToken = 0;
+  let tbFen = '';
+  let lastRawFen = '';
+
+  function publishSearch(topChanged) {
+    if (!searchTop) return;
+    if (evalEnabled && (evalFocus !== 'balanced' || topChanged)) {
+      const chosen = evalFocus === 'balanced'
+        ? searchTop
+        : pickCandidate(searchCands, searchFen, searchSide, evalFocus, focusCustom);
+      if (chosen) {
+        let val = chosen.val * (searchSide === 'w' ? 1 : -1);
+        if (chosen.type === 'mate') {
+          if (val === 0) val = searchSide === 'w' ? -999 : 999;
+          updateBar(null, val);
+        } else {
+          updateBar(val, null);
+        }
+      }
+    }
+    if (suggestEnabled && searchTop.move && (suggestFocus !== 'balanced' || topChanged)) {
+      const sc = suggestFocus === 'balanced'
+        ? searchTop
+        : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
+      if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
+    }
+  }
 
   function onEngineLine(line) {
     if (typeof line !== 'string') return;
@@ -2051,22 +2274,25 @@
     if (line.startsWith('bestmove')) {
       searching = false;
       stopSent = false;
-      const bm = line.split(/\s+/)[1] || '';
-      if (!bm || bm === '(none)' || bm === '0000') {
-        searchTop = null;
-        searchCands.clear();
-        clearSuggestion();
+      if (tbFen !== lastFen || !lastFen) {
+        const bm = line.split(/\s+/)[1] || '';
+        if (!bm || bm === '(none)' || bm === '0000') {
+          searchTop = null;
+          searchCands.clear();
+          clearSuggestion();
+        }
+        armAutoMove();
       }
-      armAutoMove();
       if (pendingFen && engineWanted()) startSearch();
       return;
     }
     if (searching && line.startsWith('info ')) {
-      if (searchFen !== lastFen) return;
+      if (searchFen !== lastFen || tbFen === lastFen) return;
       const m = / score (cp|mate) (-?\d+)/.exec(line);
       if (!m || / (lowerbound|upperbound)/.test(line)) return;
       const type = m[1], rawVal = parseInt(m[2], 10);
-      const pv = / pv (\S+)/.exec(line);
+      const pvMatch = / pv (.+)$/.exec(line);
+      const pv = pvMatch ? pvMatch[1].trim().split(/\s+/).filter(Boolean) : [];
       const mp = / multipv (\d+)/.exec(line);
       const rank = mp ? parseInt(mp[1], 10) : 1;
       const dm = / depth (\d+)/.exec(line);
@@ -2077,30 +2303,15 @@
         searchCands.clear();
       }
       const prev = searchCands.get(rank);
-      const cand = { type, val: rawVal, move: pv ? pv[1] : ((prev && prev.move) || '') };
+      const cand = {
+        type,
+        val: rawVal,
+        move: pv[0] || ((prev && prev.move) || ''),
+        pv: pv.length ? pv : ((prev && prev.pv) || []),
+      };
       searchCands.set(rank, cand);
       if (rank === 1) searchTop = cand;
-
-      if (evalEnabled && (evalFocus !== 'balanced' || rank === 1)) {
-        const chosen = evalFocus === 'balanced'
-          ? searchTop
-          : pickCandidate(searchCands, searchFen, searchSide, evalFocus, focusCustom);
-        if (chosen) {
-          let val = chosen.val * (searchSide === 'w' ? 1 : -1);
-          if (chosen.type === 'mate') {
-            if (val === 0) val = searchSide === 'w' ? -999 : 999;
-            updateBar(null, val);
-          } else {
-            updateBar(val, null);
-          }
-        }
-      }
-      if (suggestEnabled && searchTop && searchTop.move && (suggestFocus !== 'balanced' || rank === 1)) {
-        const sc = suggestFocus === 'balanced'
-          ? searchTop
-          : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
-        if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide);
-      }
+      publishSearch(rank === 1);
     }
   }
 
@@ -2111,11 +2322,12 @@
     searchSide = searchFen.split(' ')[1] || 'w';
     searching = true;
     stopSent = false;
+    tbFen = '';
     searchCandDepth = 0;
     searchCands.clear();
     searchTop = null;
-    const nerfSearch = autoPlay && humanize && nerf && autoPlan && autoPlan.fen === searchFen && autoPlan.nerf;
-    const need5 = nerfSearch ||
+    const eloOn = autoPlay && humanize && nerf;
+    const need5 =
       (evalEnabled && evalFocus !== 'balanced') ||
       (suggestEnabled && suggestFocus !== 'balanced') ||
       (autoPlay && suggestFocus !== 'balanced');
@@ -2123,12 +2335,99 @@
     let go = 'go depth ' + evalDepth;
     if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
       const left = autoPlan.deadline - performance.now();
-      const mtCap = nerfSearch ? 1200 : Math.min(1200, 300 + 40 * evalDepth);
+      const mtCap = Math.min(1200, 300 + 40 * evalDepth);
       go += ' movetime ' + Math.round(Math.max(80, Math.min(mtCap, left - 100)));
     }
+    worker.postMessage('setoption name UCI_LimitStrength value ' + (eloOn ? 'true' : 'false'));
+    if (eloOn) worker.postMessage('setoption name UCI_Elo value ' + nerfElo);
     worker.postMessage('setoption name MultiPV value ' + multi);
-    worker.postMessage('position fen ' + searchFen);
+    worker.postMessage('position fen ' + (lastFen === searchFen && lastRawFen ? lastRawFen : searchFen));
     worker.postMessage(go);
+  }
+
+  function tbViable(fen) {
+    if (autoPlay && humanize && nerf) return false;
+    const parts = fen.split(' ');
+    if (parts[2] && parts[2] !== '-') return false;
+    const b64 = focusBoard(fen);
+    return Boolean(b64) && pieceCount(b64) <= 7;
+  }
+
+  function tbMoveCand(m) {
+    const move = { move: m.uci || '', pv: m.uci ? [m.uci] : [] };
+    if (m.checkmate) return { ...move, type: 'mate', val: 1 };
+    if (m.stalemate) return { ...move, type: 'cp', val: 0 };
+    const dtm = typeof m.dtm === 'number' ? m.dtm : null;
+    let type = 'cp', val = 0;
+    if ((m.category === 'loss' || m.category === 'win') && dtm !== null) {
+      type = 'mate';
+      const moves = Math.max(1, Math.ceil((1 + Math.abs(dtm)) / 2));
+      val = m.category === 'loss' ? moves : -moves;
+    } else if (m.category === 'loss' || m.category === 'win') {
+      const d = Math.abs(m.dtz || 0);
+      val = m.category === 'loss' ? 10000 - d : -(10000 - d);
+    }
+    return { ...move, type, val };
+  }
+
+  function tbRootCand(data, bestMove) {
+    const c = { move: bestMove || '', pv: bestMove ? [bestMove] : [] };
+    if (data.stalemate) return { ...c, type: 'cp', val: 0 };
+    if (data.checkmate) return { ...c, type: 'mate', val: -1 };
+    const dtm = typeof data.dtm === 'number' ? data.dtm : null;
+    if ((data.category === 'win' || data.category === 'loss') && dtm !== null) {
+      const moves = Math.max(1, Math.ceil(Math.abs(dtm) / 2));
+      return { ...c, type: 'mate', val: data.category === 'win' ? moves : -moves };
+    }
+    if (data.category === 'win' || data.category === 'loss') {
+      const d = Math.abs(data.dtz || 0);
+      return { ...c, type: 'cp', val: (data.category === 'win' ? 1 : -1) * Math.max(1, 10000 - d) };
+    }
+    return { ...c, type: 'cp', val: 0 };
+  }
+
+  function applyTablebase(fen, data, token) {
+    if (token !== tbToken || fen !== lastFen) return;
+    const side = fen.split(' ')[1] || 'w';
+    searchFen = fen;
+    searchSide = side;
+    searchCandDepth = 99;
+    searchCands.clear();
+    const moves = Array.isArray(data.moves) ? data.moves : [];
+    for (let i = 0; i < Math.min(8, moves.length); i++) {
+      const c = tbMoveCand(moves[i]);
+      if (!c.move) continue;
+      searchCands.set(i + 1, c);
+    }
+    searchTop = searchCands.get(1) || null;
+    const root = tbRootCand(data, searchTop ? searchTop.move : '');
+    if (searchTop) publishSearch(true);
+    else {
+      if (evalEnabled) {
+        const val = root.val * (side === 'w' ? 1 : -1);
+        if (root.type === 'mate') updateBar(null, val); else updateBar(val, null);
+      }
+      if (suggestEnabled) clearSuggestion();
+    }
+    armAutoMove();
+  }
+
+  function requestTablebase(fen, token) {
+    const qfen = lastFen === fen && lastRawFen ? lastRawFen : fen;
+    const url = 'https://tablebase.lichess.ovh/standard?fen=' + encodeURIComponent(qfen);
+    gmRequest(url, 'text').then((txt) => {
+      if (token !== tbToken || fen !== lastFen) return;
+      const data = JSON.parse(txt);
+      if (!data || data.category === 'unknown' || !Array.isArray(data.moves)) throw new Error('bad tablebase');
+      applyTablebase(fen, data, token);
+    }).catch(() => {
+      if (token !== tbToken || fen !== lastFen) return;
+      tbFen = '';
+      pendingFen = fen;
+      if (!engineReady || !worker) { ensureEngine(); return; }
+      if (searching) return;
+      startSearch();
+    });
   }
 
   function teardownEngine() {
@@ -2150,6 +2449,8 @@
     engineLoading = false;
     searching = false;
     stopSent = false;
+    tbToken++;
+    tbFen = '';
     searchFen = '';
     pendingFen = '';
     searchCands.clear();
@@ -2207,6 +2508,24 @@
   }
 
   function requestEval(fen) {
+    if (tbViable(fen)) {
+      const token = ++tbToken;
+      tbFen = fen;
+      pendingFen = '';
+      searchFen = fen;
+      searchSide = fen.split(' ')[1] || 'w';
+      searchCandDepth = 0;
+      searchCands.clear();
+      searchTop = null;
+      if (searching && !stopSent) {
+        stopSent = true;
+        worker.postMessage('stop');
+      }
+      requestTablebase(fen, token);
+      return;
+    }
+    tbToken++;
+    tbFen = '';
     pendingFen = fen;
     if (!engineReady || !worker) {
       ensureEngine();
@@ -2246,11 +2565,13 @@
   }
 
   function evalTick() {
-    if (!engineWanted()) {
+    if (!engineWanted() && !threatEnabled) {
       cancelAutoMove();
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
+      clearThreats();
       lastFen = '';
+      lastRawFen = '';
       return;
     }
     const board = findBoard();
@@ -2258,7 +2579,9 @@
       cancelAutoMove();
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
+      clearThreats();
       lastFen = '';
+      lastRawFen = '';
       return;
     }
     if (evalEnabled) {
@@ -2271,16 +2594,23 @@
     if (!fen) {
       cancelAutoMove();
       clearSuggestion();
+      clearThreats();
       lastFen = '';
+      lastRawFen = '';
       return;
     }
     if (fen !== lastFen) {
       lastFen = fen;
+      lastRawFen = rawFen(board) || fen;
       clearSuggestion();
+      clearThreats();
       onFenChanged(fen);
       if (evalEnabled || suggestEnabled || autoPlan) requestEval(fen);
+      if (threatEnabled) ensureThreats(board, fen);
       return;
     }
+    if (threatEnabled) ensureThreats(board, fen);
+    else clearThreats();
     if (autoPlay && !autoPlan) {
       const side = fen.split(' ')[1] || 'w';
       if (canAutoPlay(board, side)) {

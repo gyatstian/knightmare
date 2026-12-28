@@ -14,13 +14,6 @@
   let prevSide = '';
   let lastMovedTo = '';
   let lastOppCaptured = false;
-  let autoMovesSinceNerf = 99;
-
-  const NERF_MODES = {
-    slight: { label: 'Nerf slightly', chance: 0.06, cooldown: 5, min: 35, max: 95, target: 60, spread: 25 },
-    dumbass: { label: 'Dumbass mode', chance: 0.16, cooldown: 2, min: 45, max: 140, target: 95, spread: 40 },
-  };
-  if (!NERF_MODES[nerfMode]) nerfMode = 'slight';
 
   const AUTO_SPEEDS = {
     slow: { label: 'Slow', scale: 2.15, sigma: 0.34, capture: 1200, capVal: 45, ponder: 0.20, longMul: 1.25, quick: 3200 },
@@ -113,7 +106,6 @@
       autoPace = 1;
       autoLastThink = 0;
       autoMovesSinceLong = 0;
-      autoMovesSinceNerf = 99;
     }
 
     const rem = playerClockMs(side);
@@ -152,15 +144,6 @@
       autoMovesSinceLong++;
     }
 
-    autoMovesSinceNerf++;
-    const nm = nerf ? (NERF_MODES[nerfMode] || NERF_MODES.slight) : null;
-    const nerfTurn = Boolean(nm) && !forced && !recapture && ply >= 4 &&
-      autoMovesSinceNerf >= nm.cooldown && Math.random() < nm.chance;
-    if (nerfTurn) {
-      autoMovesSinceNerf = 0;
-      T *= 1.25;
-    }
-
     const clockCap = rem === null ? 4500 : Math.max(60, Math.min(rem * 0.12, rem - 300));
     T = Math.min(T, clockCap);
     T = Math.max(60, Math.round(T));
@@ -168,7 +151,7 @@
     const tol = Math.max(8, Math.min(32, Math.round(8 + 0.011 * (T - 350))));
     const startAt = performance.now();
     const maxT = Math.max(T, Math.min(clockCap, tc.ceil * speed.scale));
-    return { fen, side, startAt, deadline: startAt + T, maxDeadline: startAt + maxT, tol, forced, recapture, nerf: nerfTurn };
+    return { fen, side, startAt, deadline: startAt + T, maxDeadline: startAt + maxT, tol, forced, recapture };
   }
 
   function captureDeadline(plan, uci) {
@@ -184,27 +167,6 @@
     return Math.min(plan.startAt + Math.round(ms), plan.maxDeadline);
   }
 
-  function pickNerfMove(plan) {
-    const nm = NERF_MODES[nerfMode];
-    if (!nerf || !nm || !humanize || !plan || !plan.nerf || !searchTop || !searchTop.move || searchTop.type !== 'cp') return '';
-    if (plan.forced || plan.recapture) return '';
-    const pool = [];
-    for (const c of searchCands.values()) {
-      if (!c || !c.move || c.type !== 'cp' || c.move === searchTop.move) continue;
-      const loss = searchTop.val - c.val;
-      if (loss >= nm.min && loss <= nm.max) {
-        pool.push({ move: c.move, weight: Math.exp(-Math.abs(loss - nm.target) / nm.spread) });
-      }
-    }
-    if (!pool.length) return '';
-    let r = Math.random() * pool.reduce((sum, x) => sum + x.weight, 0);
-    for (const x of pool) {
-      r -= x.weight;
-      if (r <= 0) return x.move;
-    }
-    return pool[0].move;
-  }
-
   function pickAutoMove(plan) {
     if (!searchTop || !searchTop.move) return '';
     let pick = searchTop;
@@ -212,8 +174,6 @@
       const styled = pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
       if (styled && styled.move) pick = styled;
     }
-    const nerfed = pickNerfMove(plan);
-    if (nerfed) return nerfed;
     if (!humanize || suggestFocus !== 'balanced' || !plan) return pick.move || '';
     if (pick.type === 'mate' || plan.forced || plan.recapture) return pick.move || '';
     const tol = plan.tol || 10;
@@ -275,10 +235,6 @@
     autoTimer = setTimeout(() => {
       autoTimer = 0;
       if (plan !== autoPlan || autoDoneFen === plan.fen) return;
-      if (plan.nerf && !pickNerfMove(plan) && searching && performance.now() < plan.maxDeadline) {
-        scheduleAutoDeadline(80);
-        return;
-      }
       const uci = pickAutoMove(plan);
       if (!uci) return;
       const capTarget = captureDeadline(plan, uci);
@@ -312,7 +268,7 @@
     prevBoard64 = board64;
     prevSide = side;
     if (autoPlay && board && canAutoPlay(board, side)) {
-      autoPlan = humanize ? makePlan(board, fen, side) : { fen, side, deadline: 0, tol: 10, forced: false, recapture: false, nerf: false };
+      autoPlan = humanize ? makePlan(board, fen, side) : { fen, side, deadline: 0, tol: 10, forced: false, recapture: false };
       if (humanize) scheduleAutoDeadline();
     }
   }
@@ -388,7 +344,7 @@
     if (humanizeRowEl) humanizeRowEl.hidden = !autoPlay;
     if (autoSpeedOpt) autoSpeedOpt.hidden = !autoPlay || !humanize;
     if (nerfRowEl) nerfRowEl.hidden = !autoPlay || !humanize;
-    if (nerfModeOpt) nerfModeOpt.hidden = !autoPlay || !humanize || !nerf;
+    if (nerfEloOpt) nerfEloOpt.hidden = !autoPlay || !humanize || !nerf;
   }
 
   function setAutoPlay(on) {
@@ -415,6 +371,7 @@
     if (autoPlay) {
       cancelAutoMove();
       autoDoneFen = '';
+      refreshEval();
       evalTick();
     }
   }
@@ -424,22 +381,25 @@
     GM_setValue('nerf', nerf);
     if (nerfRowEl) nerfRowEl.setAttribute('aria-checked', String(nerf));
     syncAutoRows();
-    if (nerf) autoMovesSinceNerf = 99;
     if (autoPlay && humanize) {
       cancelAutoMove();
       autoDoneFen = '';
+      refreshEval();
       evalTick();
     }
   }
 
-  function setNerfMode(value) {
-    if (!NERF_MODES[value] || nerfMode === value) return;
-    nerfMode = value;
-    GM_setValue('nerfMode', value);
-    if (nerfModeSel) nerfModeSel.value = value;
+  function setNerfElo(value) {
+    const n = Math.min(3190, Math.max(1320, Math.round(Number(value) / 10) * 10));
+    if (!Number.isFinite(n) || nerfElo === n) return;
+    nerfElo = n;
+    GM_setValue('nerfElo', n);
+    if (nerfEloSel) nerfEloSel.value = String(n);
+    if (nerfEloVal) nerfEloVal.textContent = String(n);
     if (autoPlay && humanize && nerf) {
       cancelAutoMove();
       autoDoneFen = '';
+      refreshEval();
       evalTick();
     }
   }

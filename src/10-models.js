@@ -24,11 +24,14 @@
 
   let evalEnabled = GM_getValue('evalBar', true);
   let suggestEnabled = GM_getValue('suggest', true);
+  let threatEnabled = Boolean(GM_getValue('threats', false));
   let autoPlay = Boolean(GM_getValue('autoPlay', false));
   let humanize = Boolean(GM_getValue('humanize', true));
   let autoSpeed = GM_getValue('autoSpeed', 'balanced');
   let nerf = Boolean(GM_getValue('nerf', false));
-  let nerfMode = GM_getValue('nerfMode', 'slight');
+  let nerfElo = Math.round(Number(GM_getValue('nerfElo', 1600)) / 10) * 10;
+  if (!Number.isFinite(nerfElo)) nerfElo = 1600;
+  nerfElo = Math.min(3190, Math.max(1320, nerfElo));
   let selectedModel = GM_getValue('model', DEFAULT_MODEL);
   if (!MODELS[selectedModel]) selectedModel = DEFAULT_MODEL;
   let evalDepth = Number(GM_getValue('depth', 16));
