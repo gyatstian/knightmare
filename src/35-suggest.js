@@ -152,7 +152,7 @@
     if (suggestRowEl) suggestRowEl.setAttribute('aria-checked', String(suggestEnabled));
     if (!suggestEnabled) {
       clearSuggestion();
-      if (!evalEnabled) teardownEngine();
+      if (!engineWanted()) teardownEngine();
     } else {
       refreshEval();
     }

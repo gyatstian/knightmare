@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Knightmare
 // @namespace    knightmare
-// @version      0.7.0
-// @description  Chess.com QoL sidebar, evaluation bar and move suggestions. Alt+H to toggle.
+// @version      0.9.2
+// @description  Chess.com QoL sidebar, evaluation bar, move suggestions and humanized auto-play with optional nerfing. Alt+H to toggle.
 // @match        https://www.chess.com/*
 // @run-at       document-end
 // @noframes

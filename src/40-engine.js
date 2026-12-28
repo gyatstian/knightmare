@@ -23,7 +23,7 @@
       engineReady = true;
       worker.postMessage('setoption name Hash value 32');
       worker.postMessage('ucinewgame');
-      if (pendingFen && (evalEnabled || suggestEnabled)) startSearch();
+      if (pendingFen && engineWanted()) startSearch();
       return;
     }
     if (line.startsWith('bestmove')) {
@@ -35,7 +35,8 @@
         searchCands.clear();
         clearSuggestion();
       }
-      if (pendingFen && (evalEnabled || suggestEnabled)) startSearch();
+      armAutoMove();
+      if (pendingFen && engineWanted()) startSearch();
       return;
     }
     if (searching && line.startsWith('info ')) {
@@ -91,13 +92,25 @@
     searchCandDepth = 0;
     searchCands.clear();
     searchTop = null;
-    const multi = (evalEnabled && evalFocus !== 'balanced') || (suggestEnabled && suggestFocus !== 'balanced') ? 5 : 1;
+    const nerfSearch = autoPlay && humanize && nerf && autoPlan && autoPlan.fen === searchFen && autoPlan.nerf;
+    const need5 = nerfSearch ||
+      (evalEnabled && evalFocus !== 'balanced') ||
+      (suggestEnabled && suggestFocus !== 'balanced') ||
+      (autoPlay && suggestFocus !== 'balanced');
+    const multi = need5 ? 5 : (autoPlay && humanize ? 2 : 1);
+    let go = 'go depth ' + evalDepth;
+    if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
+      const left = autoPlan.deadline - performance.now();
+      const mtCap = nerfSearch ? 1200 : Math.min(1200, 300 + 40 * evalDepth);
+      go += ' movetime ' + Math.round(Math.max(80, Math.min(mtCap, left - 100)));
+    }
     worker.postMessage('setoption name MultiPV value ' + multi);
     worker.postMessage('position fen ' + searchFen);
-    worker.postMessage('go depth ' + evalDepth);
+    worker.postMessage(go);
   }
 
   function teardownEngine() {
+    cancelAutoMove();
     engineGen++;
     if (worker) {
       try { worker.terminate(); } catch (_) {}
@@ -188,13 +201,13 @@
   }
 
   function refreshEval() {
-    if ((evalEnabled || suggestEnabled) && lastFen) requestEval(lastFen);
+    if (engineWanted() && lastFen) requestEval(lastFen);
   }
 
   function restartEval() {
     const fen = lastFen;
     teardownEngine();
-    if ((evalEnabled || suggestEnabled) && fen) requestEval(fen);
+    if (engineWanted() && fen) requestEval(fen);
   }
 
   function setEvalEnabled(on) {
@@ -203,7 +216,7 @@
     if (rowEl) rowEl.setAttribute('aria-checked', String(evalEnabled));
     if (!evalEnabled) {
       if (evalWrap || layoutEl) destroyBar();
-      if (!suggestEnabled) teardownEngine();
+      if (!engineWanted()) teardownEngine();
     } else {
       refreshEval();
     }
@@ -211,7 +224,8 @@
   }
 
   function evalTick() {
-    if (!evalEnabled && !suggestEnabled) {
+    if (!engineWanted()) {
+      cancelAutoMove();
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
       lastFen = '';
@@ -219,6 +233,7 @@
     }
     const board = findBoard();
     if (!board) {
+      cancelAutoMove();
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
       lastFen = '';
@@ -232,6 +247,7 @@
     }
     const fen = readFen(board);
     if (!fen) {
+      cancelAutoMove();
       clearSuggestion();
       lastFen = '';
       return;
@@ -239,11 +255,22 @@
     if (fen !== lastFen) {
       lastFen = fen;
       clearSuggestion();
-      requestEval(fen);
+      onFenChanged(fen);
+      if (evalEnabled || suggestEnabled || autoPlan) requestEval(fen);
       return;
+    }
+    if (autoPlay && !autoPlan) {
+      const side = fen.split(' ')[1] || 'w';
+      if (canAutoPlay(board, side)) {
+        onFenChanged(fen);
+        requestEval(fen);
+        return;
+      }
     }
     if (suggestEnabled) ensureSuggestion(board, fen);
     else clearSuggestion();
   }
 
   setInterval(evalTick, 250);
+  setInterval(() => { if (autoPlay) evalTick(); }, 80);
+  if (autoPlay) ensureEngine();

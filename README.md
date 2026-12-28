@@ -22,4 +22,5 @@ If you're not on Helium browser, you'll most likely need to use `node build.mjs 
 - **Engine and depth** — bundled Stockfish models; depth 12–20.
 - **Eval presets** — Presets for how the stockfish engine plays.
 - **Move suggestion** — native chess.com arrow to suggest the best move from the stockfish.
+- **Auto-play** — plays the suggested move automatically, with Slow/Balanced/Fast humanizer presets, capture-aware timing, near-equal move variety and optional "Nerf yourself" inaccuracies (Nerf slightly / Dumbass mode).
 - **Local only** — engine and settings stay on your machine; only optional model downloads use the network.

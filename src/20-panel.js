@@ -86,6 +86,7 @@
       border-radius: 8px;
       cursor: pointer;
     }
+    .row[hidden], .opt[hidden] { display: none; }
     .row:hover { background: #32302e; }
     .row:active { background: #3d3a36; }
     .row:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
@@ -290,6 +291,13 @@
   let open = false;
   let rowEl = null;
   let suggestRowEl = null;
+  let autoRowEl = null;
+  let humanizeRowEl = null;
+  let autoSpeedOpt = null;
+  let autoSpeedSel = null;
+  let nerfRowEl = null;
+  let nerfModeOpt = null;
+  let nerfModeSel = null;
   let depthSel = null;
 
   function buildPanel() {
@@ -350,6 +358,42 @@
             <label class="frow" data-k="sim"><span>Simplify</span><input type="range" min="0" max="100" step="5"><b></b></label>
             <label class="frow" data-k="tol"><span>Max risk</span><input type="range" min="10" max="100" step="5"><b></b></label>
           </div>
+          <button class="row" type="button" role="switch" data-k="auto" aria-checked="${autoPlay}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M8 5.5v13l11-6.5z" fill="currentColor"/>
+              </svg>
+            </span>
+            <span class="lbl">Auto-play</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
+          <button class="row" type="button" role="switch" data-k="humanize" aria-checked="${humanize}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Humanizer</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
+          <label class="opt auto-speed">
+            <span class="lbl">Speed</span>
+            <select class="pick auto-speed-sel" aria-label="Auto-play speed"></select>
+          </label>
+          <button class="row" type="button" role="switch" data-k="nerf" aria-checked="${nerf}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M12 4v13M7 12l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Nerf yourself</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
+          <label class="opt nerf-mode">
+            <span class="lbl">Nerf mode</span>
+            <select class="pick nerf-mode-sel" aria-label="Nerf mode"></select>
+          </label>
           <label class="opt">
             <span class="lbl">Depth</span>
             <select class="pick depth" aria-label="Depth"></select>
@@ -361,6 +405,33 @@
     rowEl.addEventListener('click', () => setEvalEnabled(!evalEnabled));
     suggestRowEl = root.querySelector('.row[data-k="suggest"]');
     suggestRowEl.addEventListener('click', () => setSuggestEnabled(!suggestEnabled));
+    autoRowEl = root.querySelector('.row[data-k="auto"]');
+    autoRowEl.addEventListener('click', () => setAutoPlay(!autoPlay));
+    humanizeRowEl = root.querySelector('.row[data-k="humanize"]');
+    humanizeRowEl.addEventListener('click', () => setHumanize(!humanize));
+    autoSpeedOpt = root.querySelector('.auto-speed');
+    autoSpeedSel = root.querySelector('.auto-speed-sel');
+    for (const [id, preset] of Object.entries(AUTO_SPEEDS)) {
+      const o = document.createElement('option');
+      o.value = id;
+      o.textContent = preset.label;
+      autoSpeedSel.appendChild(o);
+    }
+    autoSpeedSel.value = autoSpeed;
+    autoSpeedSel.addEventListener('change', () => setAutoSpeed(autoSpeedSel.value));
+    nerfRowEl = root.querySelector('.row[data-k="nerf"]');
+    nerfRowEl.addEventListener('click', () => setNerf(!nerf));
+    nerfModeOpt = root.querySelector('.nerf-mode');
+    nerfModeSel = root.querySelector('.nerf-mode-sel');
+    for (const [id, mode] of Object.entries(NERF_MODES)) {
+      const o = document.createElement('option');
+      o.value = id;
+      o.textContent = mode.label;
+      nerfModeSel.appendChild(o);
+    }
+    nerfModeSel.value = nerfMode;
+    nerfModeSel.addEventListener('change', () => setNerfMode(nerfModeSel.value));
+    syncAutoRows();
 
     depthSel = root.querySelector('.depth');
     for (const d of DEPTHS) {
