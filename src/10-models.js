@@ -27,6 +27,7 @@
   let threatEnabled = Boolean(GM_getValue('threats', false));
   let autoPlay = Boolean(GM_getValue('autoPlay', false));
   let humanize = Boolean(GM_getValue('humanize', true));
+  let humanInput = Boolean(GM_getValue('humanInput', false));
   let autoSpeed = GM_getValue('autoSpeed', 'balanced');
   let nerf = Boolean(GM_getValue('nerf', false));
   let nerfElo = Math.round(Number(GM_getValue('nerfElo', 1600)) / 10) * 10;

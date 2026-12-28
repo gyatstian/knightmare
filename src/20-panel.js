@@ -324,6 +324,7 @@
   let threatRowEl = null;
   let autoRowEl = null;
   let humanizeRowEl = null;
+  let humanInputRowEl = null;
   let autoSpeedOpt = null;
   let autoSpeedSel = null;
   let nerfRowEl = null;
@@ -430,6 +431,16 @@
             <span class="lbl">Humanizer</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
+          <button class="row" type="button" role="switch" data-k="human-input" aria-checked="${humanInput}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path d="M12 3v7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Human input</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
           <label class="opt auto-speed">
             <span class="lbl">Speed</span>
             <select class="pick auto-speed-sel" aria-label="Auto-play speed"></select>
@@ -465,6 +476,8 @@
     autoRowEl.addEventListener('click', () => setAutoPlay(!autoPlay));
     humanizeRowEl = root.querySelector('.row[data-k="humanize"]');
     humanizeRowEl.addEventListener('click', () => setHumanize(!humanize));
+    humanInputRowEl = root.querySelector('.row[data-k="human-input"]');
+    humanInputRowEl.addEventListener('click', () => setHumanInput(!humanInput));
     autoSpeedOpt = root.querySelector('.auto-speed');
     autoSpeedSel = root.querySelector('.auto-speed-sel');
     for (const [id, preset] of Object.entries(AUTO_SPEEDS)) {

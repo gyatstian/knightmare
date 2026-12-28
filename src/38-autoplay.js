@@ -22,6 +22,9 @@
   };
   if (!AUTO_SPEEDS[autoSpeed]) autoSpeed = 'balanced';
 
+  const rand = (min, max) => min + Math.random() * (max - min);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
   function engineWanted() {
     return evalEnabled || suggestEnabled || autoPlay;
   }
@@ -320,6 +323,102 @@
     }
   }
 
+  function emitInput(target, type, x, y, down) {
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: x,
+      clientY: y,
+      button: 0,
+      buttons: down ? 1 : 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    };
+    target.dispatchEvent(new PointerEvent(type, init));
+    target.dispatchEvent(new MouseEvent(type.replace('pointer', 'mouse'), init));
+  }
+
+  function inputPoint(board, square) {
+    const rect = board.getBoundingClientRect();
+    const size = rect.width / 8;
+    if (!(size > 0)) return null;
+    const file = square.charCodeAt(0) - 97;
+    const rank = Number(square[1]) - 1;
+    let flipped = boardFlipped(board);
+    const ref = board.querySelector('.piece[class*="square-"]');
+    const m = ref && /square-(\d)(\d)/.exec(ref.getAttribute('class') || '');
+    if (m) {
+      const r = ref.getBoundingClientRect();
+      const center = r.left + r.width / 2;
+      const f = Number(m[1]) - 1;
+      flipped = Math.abs(center - (rect.left + (7 - f + 0.5) * size)) <
+        Math.abs(center - (rect.left + (f + 0.5) * size));
+    }
+    return {
+      x: rect.left + ((flipped ? 7 - file : file) + 0.5) * size,
+      y: rect.top + ((flipped ? rank : 7 - rank) + 0.5) * size,
+      size,
+    };
+  }
+
+  function clickPromotion(side, piece) {
+    const color = side === 'w' ? 'w' : 'b';
+    const el = document.querySelector(
+      `.promotion-window .promotion-piece.${color}${piece}, ` +
+      `.promotion-window .promotion-piece.${piece}, ` +
+      `.promotion-piece.${color}${piece}, ` +
+      `.promotion-piece.${piece}, ` +
+      `.promotion-window [data-piece="${piece}"]`
+    );
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    emitInput(el, 'pointerdown', x, y, true);
+    emitInput(el, 'pointerup', x, y, false);
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+  }
+
+  async function playHumanMove(board, fen, uci) {
+    const from = inputPoint(board, uci.slice(0, 2));
+    const to = inputPoint(board, uci.slice(2, 4));
+    if (!from || !to) return;
+    await sleep(rand(40, 160));
+    const jitter = (p) => ({
+      x: p.x + (Math.random() * 2 - 1) * p.size * 0.16,
+      y: p.y + (Math.random() * 2 - 1) * p.size * 0.16,
+    });
+    const a = jitter(from), b = jitter(to);
+    const hit = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      return el && board.contains(el) ? el : board;
+    };
+    emitInput(hit(a.x, a.y), 'pointerdown', a.x, a.y, true);
+    await sleep(rand(20, 60));
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const bend = rand(-1, 1) * Math.min(from.size * 0.35, dist * 0.12);
+    const cx = (a.x + b.x) / 2 - (dy / dist) * bend;
+    const cy = (a.y + b.y) / 2 + (dx / dist) * bend;
+    const steps = 6 + Math.floor(Math.random() * 7);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const e = t * t * (3 - 2 * t);
+      const x = (1 - e) * (1 - e) * a.x + 2 * (1 - e) * e * cx + e * e * b.x;
+      const y = (1 - e) * (1 - e) * a.y + 2 * (1 - e) * e * cy + e * e * b.y;
+      emitInput(hit(x, y), 'pointermove', x, y, true);
+      await sleep(rand(6, 22));
+    }
+    await sleep(rand(10, 45));
+    emitInput(hit(b.x, b.y), 'pointerup', b.x, b.y, false);
+    if (uci.length > 4) {
+      await sleep(rand(180, 300));
+      clickPromotion(fen.split(' ')[1] || 'w', uci[4].toLowerCase());
+    }
+  }
+
   function playAutoMove(fen, uci) {
     if (!autoPlay || fen !== lastFen || autoDoneFen === fen) return;
     const board = findBoard();
@@ -333,6 +432,10 @@
       (!promo || String(m.promotion || '').toLowerCase() === promo));
     if (!move) return;
     autoDoneFen = fen;
+    if (humanInput) {
+      playHumanMove(board, fen, uci);
+      return;
+    }
     try {
       game.move({ ...move, animate: true, userGenerated: true });
     } catch (_) {
@@ -342,6 +445,7 @@
 
   function syncAutoRows() {
     if (humanizeRowEl) humanizeRowEl.hidden = !autoPlay;
+    if (humanInputRowEl) humanInputRowEl.hidden = !autoPlay;
     if (autoSpeedOpt) autoSpeedOpt.hidden = !autoPlay || !humanize;
     if (nerfRowEl) nerfRowEl.hidden = !autoPlay || !humanize;
     if (nerfEloOpt) nerfEloOpt.hidden = !autoPlay || !humanize || !nerf;
@@ -402,6 +506,12 @@
       refreshEval();
       evalTick();
     }
+  }
+
+  function setHumanInput(on) {
+    humanInput = Boolean(on);
+    GM_setValue('humanInput', humanInput);
+    if (humanInputRowEl) humanInputRowEl.setAttribute('aria-checked', String(humanInput));
   }
 
   function setAutoSpeed(value) {
