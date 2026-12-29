@@ -174,6 +174,15 @@
       box-sizing: border-box;
     }
     .opt input[type="number"]:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
+    .row.child::before, .opt.child::before {
+      content: "";
+      flex: none;
+      width: 1px;
+      height: 100%;
+      border-radius: 1px;
+      background: rgba(255, 255, 255, .22);
+      margin-left: calc((var(--lvl, 1) - 1) * 14px);
+    }
     .opt b {
       flex: none;
       width: 36px;
@@ -395,16 +404,6 @@
             <span class="lbl">Evaluation bar</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
-          <label class="opt">
-            <span class="lbl">Eval preset</span>
-            <select class="pick focus" aria-label="Eval preset"></select>
-          </label>
-          <div class="fcustom eval-custom" hidden>
-            <label class="frow" data-k="atk"><span>Attack</span><input type="range" min="0" max="100" step="5"><b></b></label>
-            <label class="frow" data-k="saf"><span>Safety</span><input type="range" min="0" max="100" step="5"><b></b></label>
-            <label class="frow" data-k="sim"><span>Simplify</span><input type="range" min="0" max="100" step="5"><b></b></label>
-            <label class="frow" data-k="tol"><span>Max risk</span><input type="range" min="10" max="100" step="5"><b></b></label>
-          </div>
           <button class="row" type="button" role="switch" data-k="suggest" aria-checked="${suggestEnabled}">
             <span class="ico">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -414,29 +413,10 @@
             <span class="lbl">Move suggestion</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
-          <button class="row" type="button" role="switch" data-k="suggest2" aria-checked="${suggest2}">
-            <span class="ico">
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-                <path d="M4 19 14 9M8 9h6v6M19 4l-3 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="lbl">Second arrow</span>
-            <span class="sw" aria-hidden="true"></span>
-          </button>
-          <label class="opt suggest2-depth">
-            <span class="lbl">Second depth</span>
-            <input class="suggest2-depth-input" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Second arrow depth">
+          <label class="opt">
+            <span class="lbl">Depth</span>
+            <input class="depth" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Depth">
           </label>
-          <button class="row" type="button" role="switch" data-k="threat" aria-checked="${threatEnabled}">
-            <span class="ico">
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-                <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
-                <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <span class="lbl">Threats</span>
-            <span class="sw" aria-hidden="true"></span>
-          </button>
           <label class="opt">
             <span class="lbl">Move preset</span>
             <select class="pick suggest-focus" aria-label="Move preset"></select>
@@ -452,10 +432,33 @@
             <div class="mreason"></div>
             <div class="mpv"></div>
           </div>
+          <button class="row child" type="button" role="switch" data-k="suggest2" aria-checked="${suggest2}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M4 19 14 9M8 9h6v6M19 4l-3 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Second arrow</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
+          <label class="opt suggest2-depth child" style="--lvl: 2">
+            <span class="lbl">Second depth</span>
+            <input class="suggest2-depth-input" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Second arrow depth">
+          </label>
           <div class="opt">
             <span class="lbl">Move hotkey</span>
             <button class="pick keybind" type="button" aria-label="Move hotkey"></button>
           </div>
+          <button class="row" type="button" role="switch" data-k="threat" aria-checked="${threatEnabled}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Threats</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
           <button class="row" type="button" role="switch" data-k="auto" aria-checked="${autoPlay}">
             <span class="ico">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -465,7 +468,7 @@
             <span class="lbl">Auto-play</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
-          <button class="row" type="button" role="switch" data-k="humanize" aria-checked="${humanize}">
+          <button class="row child" type="button" role="switch" data-k="humanize" aria-checked="${humanize}">
             <span class="ico">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
                 <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
@@ -475,7 +478,25 @@
             <span class="lbl">Humanizer</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
-          <button class="row" type="button" role="switch" data-k="human-input" aria-checked="${humanInput}">
+          <label class="opt auto-speed child" style="--lvl: 2">
+            <span class="lbl">Speed</span>
+            <select class="pick auto-speed-sel" aria-label="Auto-play speed"></select>
+          </label>
+          <button class="row child" type="button" role="switch" data-k="nerf" aria-checked="${nerf}" style="--lvl: 2">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M12 4v13M7 12l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Nerf yourself</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
+          <label class="opt nerf-elo child" style="--lvl: 3">
+            <span class="lbl">Target Elo</span>
+            <input type="range" class="elo" min="1320" max="3190" step="10" aria-label="Target Elo">
+            <b class="elo-val"></b>
+          </label>
+          <button class="row child" type="button" role="switch" data-k="human-input" aria-checked="${humanInput}">
             <span class="ico">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
                 <rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
@@ -485,28 +506,6 @@
             <span class="lbl">Human input</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
-          <label class="opt auto-speed">
-            <span class="lbl">Speed</span>
-            <select class="pick auto-speed-sel" aria-label="Auto-play speed"></select>
-          </label>
-          <button class="row" type="button" role="switch" data-k="nerf" aria-checked="${nerf}">
-            <span class="ico">
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-                <path d="M12 4v13M7 12l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="lbl">Nerf yourself</span>
-            <span class="sw" aria-hidden="true"></span>
-          </button>
-          <label class="opt nerf-elo">
-            <span class="lbl">Target Elo</span>
-            <input type="range" class="elo" min="1320" max="3190" step="10" aria-label="Target Elo">
-            <b class="elo-val"></b>
-          </label>
-          <label class="opt">
-            <span class="lbl">Depth</span>
-            <input class="depth" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Depth">
-          </label>
         </div>
       </aside>`;
 
@@ -585,7 +584,6 @@
       }
       sync();
     };
-    bindPreset('.focus', '.eval-custom', () => evalFocus, setEvalFocus, () => focusCustom, setFocusCustom);
     bindPreset('.suggest-focus', '.suggest-custom', () => suggestFocus, setSuggestFocus, () => suggestCustom, setSuggestCustom);
 
     moreEl = root.querySelector('.more');

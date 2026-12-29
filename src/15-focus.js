@@ -1,5 +1,5 @@
   /* ------------------------------------------------------------------ */
-  /*  Eval presets                                                       */
+  /*  Move presets                                                       */
   /* ------------------------------------------------------------------ */
 
   const FOCUS_PRESETS = {
@@ -27,31 +27,15 @@
     return out;
   }
 
-  let evalFocus = GM_getValue('evalFocus', 'balanced');
-  if (!validFocus(evalFocus)) evalFocus = 'balanced';
   let suggestFocus = GM_getValue('suggestFocus', 'balanced');
   if (!validFocus(suggestFocus)) suggestFocus = 'balanced';
-  const focusCustom = readFocusCustom('evalFocus_');
   const suggestCustom = readFocusCustom('suggestFocus_');
-
-  function setEvalFocus(value) {
-    if (!validFocus(value) || evalFocus === value) return;
-    evalFocus = value;
-    GM_setValue('evalFocus', value);
-    refreshEval();
-  }
 
   function setSuggestFocus(value) {
     if (!validFocus(value) || suggestFocus === value) return;
     suggestFocus = value;
     GM_setValue('suggestFocus', value);
     refreshEval();
-  }
-
-  function setFocusCustom(k, n) {
-    if (!Object.prototype.hasOwnProperty.call(focusCustom, k)) return;
-    focusCustom[k] = n;
-    GM_setValue('evalFocus_' + k, n);
   }
 
   function setSuggestCustom(k, n) {

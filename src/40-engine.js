@@ -36,10 +36,8 @@
 
   function publishEval() {
     if (!liveTop || !evalEnabled) return;
-    const chosen = pickFrom(liveCands, liveTop, evalFocus, focusCustom);
-    if (!chosen) return;
-    let val = chosen.val * (searchSide === 'w' ? 1 : -1);
-    if (chosen.type === 'mate') {
+    let val = liveTop.val * (searchSide === 'w' ? 1 : -1);
+    if (liveTop.type === 'mate') {
       if (val === 0) val = searchSide === 'w' ? -999 : 999;
       updateBar(null, val);
     } else {
@@ -208,10 +206,8 @@
     clearAltSuggestion();
     const eloOn = autoPlay && humanize && nerf;
     const need5 =
-      (evalEnabled && evalFocus !== 'balanced') ||
-      (suggestEnabled && suggestFocus !== 'balanced') ||
-      (autoPlay && suggestFocus !== 'balanced') ||
-      (Boolean(keyPending || keyPreview) && suggestFocus !== 'balanced');
+      suggestFocus !== 'balanced' &&
+      (suggestEnabled || autoPlay || Boolean(keyPending || keyPreview));
     const multi = need5 ? 5 : (autoPlay && humanize ? 2 : 1);
     let go = 'go depth ' + targetSearchDepth();
     if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
