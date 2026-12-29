@@ -157,6 +157,8 @@
     }
     .pick:hover { background: #3d3a36; }
     .pick:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
+    .pick.keybind { min-width: 96px; text-align: center; }
+    .pick.keybind.wait { color: #81b64c; }
     .opt input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: #81b64c; cursor: pointer; }
     .opt b {
       flex: none;
@@ -338,11 +340,14 @@
   let moveReasonEl = null;
   let movePvEl = null;
   let moveInfo = null;
+  let keybindBtnEl = null;
+  let panelRoot = null;
 
   function buildPanel() {
     host = document.createElement('div');
     host.style.display = 'none';
     const root = host.attachShadow({ mode: 'closed' });
+    panelRoot = root;
 
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(panelCss);
@@ -411,6 +416,10 @@
             <div class="mline"><b class="mmove"></b><span class="mscore"></span></div>
             <div class="mreason"></div>
             <div class="mpv"></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">Move hotkey</span>
+            <button class="pick keybind" type="button" aria-label="Move hotkey"></button>
           </div>
           <button class="row" type="button" role="switch" data-k="auto" aria-checked="${autoPlay}">
             <span class="ico">
@@ -562,6 +571,18 @@
     movePvEl = root.querySelector('.mpv');
     paintMoveInfo();
 
+    keybindBtnEl = root.querySelector('.keybind');
+    paintHotkey();
+    keybindBtnEl.addEventListener('click', () => {
+      keybindCapturing = !keybindCapturing;
+      paintHotkey();
+    });
+    root.addEventListener('pointerdown', (e) => {
+      if (!keybindCapturing || e.composedPath().includes(keybindBtnEl)) return;
+      keybindCapturing = false;
+      paintHotkey();
+    }, true);
+
     root.querySelector('.close').addEventListener('click', () => {
       open = false;
       host.style.display = 'none';
@@ -615,6 +636,12 @@
     movePvEl.textContent = moveInfo.pv;
   }
 
+  function paintHotkey() {
+    if (!keybindBtnEl) return;
+    keybindBtnEl.classList.toggle('wait', keybindCapturing);
+    keybindBtnEl.textContent = keybindCapturing ? 'Press keys…' : hotkeyLabel(moveHotkey);
+  }
+
   function togglePanel() {
     open = !open;
     if (open) {
@@ -626,8 +653,31 @@
   }
 
   window.addEventListener('keydown', (e) => {
+    if (keybindCapturing) {
+      if (e.repeat || e.isComposing) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.code === 'Escape') {
+        keybindCapturing = false;
+        paintHotkey();
+        return;
+      }
+      const spec = hotkeyFromEvent(e);
+      if (!spec) return;
+      keybindCapturing = false;
+      setMoveHotkey(spec);
+      paintHotkey();
+      return;
+    }
     if (e.code !== 'KeyH' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || e.isComposing) return;
     e.preventDefault();
     e.stopPropagation();
     togglePanel();
+  }, true);
+
+  window.addEventListener('pointerdown', (e) => {
+    if (!keybindCapturing) return;
+    if (host && (e.target === host || host.contains(e.target))) return;
+    keybindCapturing = false;
+    paintHotkey();
   }, true);

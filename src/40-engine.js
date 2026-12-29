@@ -42,6 +42,7 @@
         : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
       if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
     }
+    updateKeyAction();
   }
 
   function onEngineLine(line) {
@@ -112,7 +113,8 @@
     const need5 =
       (evalEnabled && evalFocus !== 'balanced') ||
       (suggestEnabled && suggestFocus !== 'balanced') ||
-      (autoPlay && suggestFocus !== 'balanced');
+      (autoPlay && suggestFocus !== 'balanced') ||
+      (Boolean(keyPending || keyPreview) && suggestFocus !== 'balanced');
     const multi = need5 ? 5 : (autoPlay && humanize ? 2 : 1);
     let go = 'go depth ' + evalDepth;
     if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
@@ -352,6 +354,7 @@
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       lastFen = '';
       lastRawFen = '';
       return;
@@ -362,6 +365,7 @@
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       lastFen = '';
       lastRawFen = '';
       return;
@@ -377,6 +381,7 @@
       cancelAutoMove();
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       lastFen = '';
       lastRawFen = '';
       return;
@@ -386,6 +391,7 @@
       lastRawFen = rawFen(board) || fen;
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       onFenChanged(fen);
       if (evalEnabled || suggestEnabled || autoPlan) requestEval(fen);
       if (threatEnabled) ensureThreats(board, fen);
@@ -401,7 +407,7 @@
         return;
       }
     }
-    if (suggestEnabled) ensureSuggestion(board, fen);
+    if (suggestEnabled || keyPreviewOn(fen)) ensureSuggestion(board, fen);
     else clearSuggestion();
   }
 

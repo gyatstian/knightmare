@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Knightmare
 // @namespace    knightmare
-// @version      0.11.0
-// @description  Chess.com QoL sidebar, evaluation bar, 7-piece tablebase, move suggestions, threat overlay and Elo-targeted humanized auto-play. Alt+H to toggle.
+// @version      0.13.0
+// @description  Chess.com QoL sidebar, evaluation bar, 7-piece tablebase, move suggestions, threat overlay and Elo-targeted humanized auto-play. Alt+H toggles, Space plays the proposed move.
 // @match        https://www.chess.com/*
 // @run-at       document-end
 // @noframes
@@ -59,6 +59,69 @@
   if (!MODELS[selectedModel]) selectedModel = DEFAULT_MODEL;
   let evalDepth = Number(GM_getValue('depth', 16));
   if (!DEPTHS.includes(evalDepth)) evalDepth = 16;
+
+  const HOTKEY_MODS = ['Ctrl', 'Alt', 'Shift', 'Meta'];
+  const HOTKEY_MOD_CODES = new Set([
+    'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight',
+  ]);
+
+  function hotkeyParts(spec) {
+    if (typeof spec !== 'string' || !spec) return null;
+    const parts = spec.split('+');
+    const code = parts.pop();
+    if (!code || HOTKEY_MOD_CODES.has(code)) return null;
+    const mods = new Set();
+    for (const m of parts) {
+      if (!HOTKEY_MODS.includes(m) || mods.has(m)) return null;
+      mods.add(m);
+    }
+    return { code, mods };
+  }
+
+  function hotkeyFromEvent(e) {
+    if (!e.code || HOTKEY_MOD_CODES.has(e.code)) return '';
+    const mods = [];
+    if (e.ctrlKey) mods.push('Ctrl');
+    if (e.altKey) mods.push('Alt');
+    if (e.shiftKey) mods.push('Shift');
+    if (e.metaKey) mods.push('Meta');
+    mods.push(e.code);
+    return mods.join('+');
+  }
+
+  function hotkeyLabel(spec) {
+    const p = hotkeyParts(spec);
+    if (!p) return '';
+    const names = {
+      Space: 'Space', Escape: 'Esc', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete',
+      ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    };
+    let key = names[p.code] || p.code;
+    if (/^Key[A-Z]$/.test(key)) key = key.slice(3);
+    else if (/^Digit[0-9]$/.test(key)) key = key.slice(5);
+    else if (/^Numpad/.test(key)) key = 'Num' + key.slice(6);
+    return [...HOTKEY_MODS.filter((m) => p.mods.has(m)), key].join('+');
+  }
+
+  function hotkeyMatches(e, spec) {
+    const p = hotkeyParts(spec);
+    if (!p || e.code !== p.code) return false;
+    return Boolean(e.ctrlKey) === p.mods.has('Ctrl') &&
+      Boolean(e.altKey) === p.mods.has('Alt') &&
+      Boolean(e.shiftKey) === p.mods.has('Shift') &&
+      Boolean(e.metaKey) === p.mods.has('Meta');
+  }
+
+  let moveHotkey = GM_getValue('moveHotkey', 'Space');
+  if (!hotkeyParts(moveHotkey)) moveHotkey = 'Space';
+  let keybindCapturing = false;
+
+  function setMoveHotkey(spec) {
+    if (!hotkeyParts(spec) || moveHotkey === spec) return;
+    moveHotkey = spec;
+    GM_setValue('moveHotkey', spec);
+    paintHotkey();
+  }
 
   let listEl = null;
   let moreEl = null;
@@ -796,6 +859,8 @@
     }
     .pick:hover { background: #3d3a36; }
     .pick:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
+    .pick.keybind { min-width: 96px; text-align: center; }
+    .pick.keybind.wait { color: #81b64c; }
     .opt input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: #81b64c; cursor: pointer; }
     .opt b {
       flex: none;
@@ -977,11 +1042,14 @@
   let moveReasonEl = null;
   let movePvEl = null;
   let moveInfo = null;
+  let keybindBtnEl = null;
+  let panelRoot = null;
 
   function buildPanel() {
     host = document.createElement('div');
     host.style.display = 'none';
     const root = host.attachShadow({ mode: 'closed' });
+    panelRoot = root;
 
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(panelCss);
@@ -1050,6 +1118,10 @@
             <div class="mline"><b class="mmove"></b><span class="mscore"></span></div>
             <div class="mreason"></div>
             <div class="mpv"></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">Move hotkey</span>
+            <button class="pick keybind" type="button" aria-label="Move hotkey"></button>
           </div>
           <button class="row" type="button" role="switch" data-k="auto" aria-checked="${autoPlay}">
             <span class="ico">
@@ -1201,6 +1273,18 @@
     movePvEl = root.querySelector('.mpv');
     paintMoveInfo();
 
+    keybindBtnEl = root.querySelector('.keybind');
+    paintHotkey();
+    keybindBtnEl.addEventListener('click', () => {
+      keybindCapturing = !keybindCapturing;
+      paintHotkey();
+    });
+    root.addEventListener('pointerdown', (e) => {
+      if (!keybindCapturing || e.composedPath().includes(keybindBtnEl)) return;
+      keybindCapturing = false;
+      paintHotkey();
+    }, true);
+
     root.querySelector('.close').addEventListener('click', () => {
       open = false;
       host.style.display = 'none';
@@ -1254,6 +1338,12 @@
     movePvEl.textContent = moveInfo.pv;
   }
 
+  function paintHotkey() {
+    if (!keybindBtnEl) return;
+    keybindBtnEl.classList.toggle('wait', keybindCapturing);
+    keybindBtnEl.textContent = keybindCapturing ? 'Press keys…' : hotkeyLabel(moveHotkey);
+  }
+
   function togglePanel() {
     open = !open;
     if (open) {
@@ -1265,10 +1355,33 @@
   }
 
   window.addEventListener('keydown', (e) => {
+    if (keybindCapturing) {
+      if (e.repeat || e.isComposing) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.code === 'Escape') {
+        keybindCapturing = false;
+        paintHotkey();
+        return;
+      }
+      const spec = hotkeyFromEvent(e);
+      if (!spec) return;
+      keybindCapturing = false;
+      setMoveHotkey(spec);
+      paintHotkey();
+      return;
+    }
     if (e.code !== 'KeyH' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || e.isComposing) return;
     e.preventDefault();
     e.stopPropagation();
     togglePanel();
+  }, true);
+
+  window.addEventListener('pointerdown', (e) => {
+    if (!keybindCapturing) return;
+    if (host && (e.target === host || host.contains(e.target))) return;
+    keybindCapturing = false;
+    paintHotkey();
   }, true);
 
   /* ------------------------------------------------------------------ */
@@ -1535,6 +1648,9 @@
   let suggestUci = '';
   let suggestSide = 'w';
   let suggestMark = null;
+  let keyPending = null;
+  let keyPreview = null;
+  let keyPlayedFen = '';
 
   function suggestForUser(board, side) {
     const game = getGame(board);
@@ -1669,13 +1785,18 @@
   }
 
   function ensureSuggestion(board, fen) {
-    if (!suggestEnabled || !suggestUci || !suggestFen) return;
+    if (!(suggestEnabled || keyPreviewOn(fen)) || !suggestUci || !suggestFen) return;
     if (suggestBoard !== board || fen !== suggestFen) {
+      if (keyPreviewOn(fen) && keyPreview.cand) {
+        showKeyPreview(board, fen, keyPreview.side, keyPreview.cand);
+        return;
+      }
       clearSuggestion();
       return;
     }
     if (!suggestForUser(board, suggestSide) || suggestBoardOver(board)) {
       clearSuggestion();
+      if (keyPreviewOn(fen)) keyPreview = null;
       return;
     }
     const game = getGame(board);
@@ -1686,10 +1807,102 @@
     addSuggestion(board, fen, uci, side);
   }
 
+  function keyPreviewOn(fen) {
+    return Boolean(keyPreview && keyPreview.fen === fen);
+  }
+
+  function resetKeyAction() {
+    keyPending = null;
+    keyPreview = null;
+    keyPlayedFen = '';
+  }
+
+  function proposalCandidate(fen, side) {
+    if (!searchTop || !searchTop.move || searchFen !== fen) return null;
+    if (suggestFocus === 'balanced') return searchTop;
+    const styled = pickCandidate(searchCands, fen, side, suggestFocus, suggestCustom);
+    return styled && styled.move ? styled : searchTop;
+  }
+
+  function showKeyPreview(board, fen, side, cand) {
+    if (!cand || !cand.move || !board || readFen(board) !== fen) return false;
+    if (!suggestForUser(board, side) || suggestBoardOver(board)) return false;
+    keyPreview = { fen, side, cand };
+    addSuggestion(board, fen, cand.move, side);
+    setMoveInfo(cand, fen, side);
+    return true;
+  }
+
+  function updateKeyAction() {
+    if (keyPending) {
+      const pending = keyPending;
+      if (pending.fen !== lastFen) { keyPending = null; return; }
+      const board = findBoard();
+      if (!board || readFen(board) !== pending.fen || !canAutoPlay(board, pending.side)) {
+        keyPending = null;
+        return;
+      }
+      const cand = proposalCandidate(pending.fen, pending.side);
+      if (!cand) return;
+      keyPending = null;
+      if (pending.mode === 'show') {
+        showKeyPreview(board, pending.fen, pending.side, cand);
+      } else if (keyPlayedFen !== pending.fen && playProposedMove(board, pending.fen, cand.move)) {
+        keyPlayedFen = pending.fen;
+      }
+      return;
+    }
+    if (keyPreview && !suggestEnabled && keyPreview.fen === lastFen) {
+      if (keyPlayedFen === keyPreview.fen) return;
+      const cand = proposalCandidate(keyPreview.fen, keyPreview.side);
+      if (!cand || cand.move === keyPreview.cand.move) return;
+      const board = findBoard();
+      if (board) showKeyPreview(board, keyPreview.fen, keyPreview.side, cand);
+    }
+  }
+
+  function triggerBestMoveKey() {
+    const board = findBoard();
+    if (!board) return;
+    const fen = readFen(board);
+    if (!fen) return;
+    const side = fen.split(' ')[1] || 'w';
+    if (!canAutoPlay(board, side)) return;
+    if (lastFen !== fen) {
+      resetKeyAction();
+      clearSuggestion();
+      lastFen = fen;
+      lastRawFen = rawFen(board) || fen;
+    }
+    if (keyPending && keyPending.fen === fen) return;
+    if (keyPlayedFen === fen) return;
+    const cand = proposalCandidate(fen, side);
+    if (suggestEnabled) {
+      if (cand) {
+        if (playProposedMove(board, fen, cand.move)) keyPlayedFen = fen;
+        return;
+      }
+      keyPending = { fen, side, mode: 'play' };
+    } else {
+      if (keyPreview && keyPreview.fen === fen && keyPreview.cand && keyPreview.cand.move) {
+        if (playProposedMove(board, fen, keyPreview.cand.move)) {
+          keyPlayedFen = fen;
+          keyPreview = null;
+          clearSuggestion();
+        }
+        return;
+      }
+      if (cand && showKeyPreview(board, fen, side, cand)) return;
+      keyPending = { fen, side, mode: 'show' };
+    }
+    if (pendingFen !== fen && tbFen !== fen && !(searching && searchFen === fen)) requestEval(fen);
+  }
+
   function setSuggestEnabled(on) {
     suggestEnabled = Boolean(on);
     GM_setValue('suggest', suggestEnabled);
     if (suggestRowEl) suggestRowEl.setAttribute('aria-checked', String(suggestEnabled));
+    resetKeyAction();
     if (!suggestEnabled) {
       clearSuggestion();
       if (!engineWanted()) teardownEngine();
@@ -1698,6 +1911,22 @@
     }
     evalTick();
   }
+
+  function hotkeyBlocked(target) {
+    if (panelRoot && panelRoot.activeElement) {
+      return panelRoot.activeElement.matches('input, textarea, select, [contenteditable]');
+    }
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"]'));
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (keybindCapturing || e.repeat || e.isComposing) return;
+    if (!hotkeyMatches(e, moveHotkey) || hotkeyBlocked(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    triggerBestMoveKey();
+  }, true);
 
   /* ------------------------------------------------------------------ */
   /*  Threat / hanging-piece overlay                                     */
@@ -1840,7 +2069,7 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   function engineWanted() {
-    return evalEnabled || suggestEnabled || autoPlay;
+    return evalEnabled || suggestEnabled || autoPlay || Boolean(keyPending || keyPreview || keyPlayedFen);
   }
 
   function parseClock(text) {
@@ -2233,28 +2462,39 @@
     }
   }
 
+  function commitMove(board, fen, uci) {
+    const game = getGame(board);
+    const legal = game && typeof game.getLegalMoves === 'function' ? game.getLegalMoves() : null;
+    if (!legal) return false;
+    const from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci.slice(4, 5).toLowerCase();
+    const move = legal.find((m) => m.from === from && m.to === to &&
+      (!promo || String(m.promotion || '').toLowerCase() === promo));
+    if (!move) return false;
+    if (humanInput) {
+      playHumanMove(board, fen, uci);
+      return true;
+    }
+    try {
+      game.move({ ...move, animate: true, userGenerated: true });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function playProposedMove(board, fen, uci) {
+    const side = fen.split(' ')[1] || 'w';
+    if (!board || readFen(board) !== fen || !canAutoPlay(board, side)) return false;
+    return commitMove(board, fen, uci);
+  }
+
   function playAutoMove(fen, uci) {
     if (!autoPlay || fen !== lastFen || autoDoneFen === fen) return;
     const board = findBoard();
     if (!board || readFen(board) !== fen) return;
     if (!canAutoPlay(board, fen.split(' ')[1] || 'w')) return;
-    const game = getGame(board);
-    const legal = typeof game.getLegalMoves === 'function' ? game.getLegalMoves() : null;
-    if (!legal) return;
-    const from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci.slice(4, 5).toLowerCase();
-    const move = legal.find((m) => m.from === from && m.to === to &&
-      (!promo || String(m.promotion || '').toLowerCase() === promo));
-    if (!move) return;
     autoDoneFen = fen;
-    if (humanInput) {
-      playHumanMove(board, fen, uci);
-      return;
-    }
-    try {
-      game.move({ ...move, animate: true, userGenerated: true });
-    } catch (_) {
-      autoDoneFen = '';
-    }
+    if (!commitMove(board, fen, uci)) autoDoneFen = '';
   }
 
   function syncAutoRows() {
@@ -2384,6 +2624,7 @@
         : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
       if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
     }
+    updateKeyAction();
   }
 
   function onEngineLine(line) {
@@ -2454,7 +2695,8 @@
     const need5 =
       (evalEnabled && evalFocus !== 'balanced') ||
       (suggestEnabled && suggestFocus !== 'balanced') ||
-      (autoPlay && suggestFocus !== 'balanced');
+      (autoPlay && suggestFocus !== 'balanced') ||
+      (Boolean(keyPending || keyPreview) && suggestFocus !== 'balanced');
     const multi = need5 ? 5 : (autoPlay && humanize ? 2 : 1);
     let go = 'go depth ' + evalDepth;
     if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
@@ -2694,6 +2936,7 @@
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       lastFen = '';
       lastRawFen = '';
       return;
@@ -2704,6 +2947,7 @@
       if (evalWrap || layoutEl) destroyBar();
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       lastFen = '';
       lastRawFen = '';
       return;
@@ -2719,6 +2963,7 @@
       cancelAutoMove();
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       lastFen = '';
       lastRawFen = '';
       return;
@@ -2728,6 +2973,7 @@
       lastRawFen = rawFen(board) || fen;
       clearSuggestion();
       clearThreats();
+      resetKeyAction();
       onFenChanged(fen);
       if (evalEnabled || suggestEnabled || autoPlan) requestEval(fen);
       if (threatEnabled) ensureThreats(board, fen);
@@ -2743,7 +2989,7 @@
         return;
       }
     }
-    if (suggestEnabled) ensureSuggestion(board, fen);
+    if (suggestEnabled || keyPreviewOn(fen)) ensureSuggestion(board, fen);
     else clearSuggestion();
   }
 

@@ -26,7 +26,7 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   function engineWanted() {
-    return evalEnabled || suggestEnabled || autoPlay;
+    return evalEnabled || suggestEnabled || autoPlay || Boolean(keyPending || keyPreview || keyPlayedFen);
   }
 
   function parseClock(text) {
@@ -419,28 +419,39 @@
     }
   }
 
+  function commitMove(board, fen, uci) {
+    const game = getGame(board);
+    const legal = game && typeof game.getLegalMoves === 'function' ? game.getLegalMoves() : null;
+    if (!legal) return false;
+    const from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci.slice(4, 5).toLowerCase();
+    const move = legal.find((m) => m.from === from && m.to === to &&
+      (!promo || String(m.promotion || '').toLowerCase() === promo));
+    if (!move) return false;
+    if (humanInput) {
+      playHumanMove(board, fen, uci);
+      return true;
+    }
+    try {
+      game.move({ ...move, animate: true, userGenerated: true });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function playProposedMove(board, fen, uci) {
+    const side = fen.split(' ')[1] || 'w';
+    if (!board || readFen(board) !== fen || !canAutoPlay(board, side)) return false;
+    return commitMove(board, fen, uci);
+  }
+
   function playAutoMove(fen, uci) {
     if (!autoPlay || fen !== lastFen || autoDoneFen === fen) return;
     const board = findBoard();
     if (!board || readFen(board) !== fen) return;
     if (!canAutoPlay(board, fen.split(' ')[1] || 'w')) return;
-    const game = getGame(board);
-    const legal = typeof game.getLegalMoves === 'function' ? game.getLegalMoves() : null;
-    if (!legal) return;
-    const from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci.slice(4, 5).toLowerCase();
-    const move = legal.find((m) => m.from === from && m.to === to &&
-      (!promo || String(m.promotion || '').toLowerCase() === promo));
-    if (!move) return;
     autoDoneFen = fen;
-    if (humanInput) {
-      playHumanMove(board, fen, uci);
-      return;
-    }
-    try {
-      game.move({ ...move, animate: true, userGenerated: true });
-    } catch (_) {
-      autoDoneFen = '';
-    }
+    if (!commitMove(board, fen, uci)) autoDoneFen = '';
   }
 
   function syncAutoRows() {

@@ -38,6 +38,69 @@
   let evalDepth = Number(GM_getValue('depth', 16));
   if (!DEPTHS.includes(evalDepth)) evalDepth = 16;
 
+  const HOTKEY_MODS = ['Ctrl', 'Alt', 'Shift', 'Meta'];
+  const HOTKEY_MOD_CODES = new Set([
+    'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight',
+  ]);
+
+  function hotkeyParts(spec) {
+    if (typeof spec !== 'string' || !spec) return null;
+    const parts = spec.split('+');
+    const code = parts.pop();
+    if (!code || HOTKEY_MOD_CODES.has(code)) return null;
+    const mods = new Set();
+    for (const m of parts) {
+      if (!HOTKEY_MODS.includes(m) || mods.has(m)) return null;
+      mods.add(m);
+    }
+    return { code, mods };
+  }
+
+  function hotkeyFromEvent(e) {
+    if (!e.code || HOTKEY_MOD_CODES.has(e.code)) return '';
+    const mods = [];
+    if (e.ctrlKey) mods.push('Ctrl');
+    if (e.altKey) mods.push('Alt');
+    if (e.shiftKey) mods.push('Shift');
+    if (e.metaKey) mods.push('Meta');
+    mods.push(e.code);
+    return mods.join('+');
+  }
+
+  function hotkeyLabel(spec) {
+    const p = hotkeyParts(spec);
+    if (!p) return '';
+    const names = {
+      Space: 'Space', Escape: 'Esc', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete',
+      ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    };
+    let key = names[p.code] || p.code;
+    if (/^Key[A-Z]$/.test(key)) key = key.slice(3);
+    else if (/^Digit[0-9]$/.test(key)) key = key.slice(5);
+    else if (/^Numpad/.test(key)) key = 'Num' + key.slice(6);
+    return [...HOTKEY_MODS.filter((m) => p.mods.has(m)), key].join('+');
+  }
+
+  function hotkeyMatches(e, spec) {
+    const p = hotkeyParts(spec);
+    if (!p || e.code !== p.code) return false;
+    return Boolean(e.ctrlKey) === p.mods.has('Ctrl') &&
+      Boolean(e.altKey) === p.mods.has('Alt') &&
+      Boolean(e.shiftKey) === p.mods.has('Shift') &&
+      Boolean(e.metaKey) === p.mods.has('Meta');
+  }
+
+  let moveHotkey = GM_getValue('moveHotkey', 'Space');
+  if (!hotkeyParts(moveHotkey)) moveHotkey = 'Space';
+  let keybindCapturing = false;
+
+  function setMoveHotkey(spec) {
+    if (!hotkeyParts(spec) || moveHotkey === spec) return;
+    moveHotkey = spec;
+    GM_setValue('moveHotkey', spec);
+    paintHotkey();
+  }
+
   let listEl = null;
   let moreEl = null;
   let modelsExpanded = false;
