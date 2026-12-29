@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Knightmare
 // @namespace    knightmare
-// @version      0.13.0
+// @version      0.14.0
 // @description  Chess.com QoL sidebar, evaluation bar, 7-piece tablebase, move suggestions, threat overlay and Elo-targeted humanized auto-play. Alt+H toggles, Space plays the proposed move.
 // @match        https://www.chess.com/*
 // @run-at       document-end
@@ -42,7 +42,14 @@
     },
   };
   const DEFAULT_MODEL = 'sf19lite';
-  const DEPTHS = [12, 14, 16, 18, 20];
+  const DEPTH_MIN = 1;
+  const DEPTH_MAX = 245;
+
+  function clampDepth(value, fallback) {
+    const n = Math.round(Number(value));
+    if (value === '' || value === null || value === undefined || !Number.isFinite(n)) return fallback;
+    return Math.min(DEPTH_MAX, Math.max(DEPTH_MIN, n));
+  }
 
   let evalEnabled = GM_getValue('evalBar', true);
   let suggestEnabled = GM_getValue('suggest', true);
@@ -57,8 +64,9 @@
   nerfElo = Math.min(3190, Math.max(1320, nerfElo));
   let selectedModel = GM_getValue('model', DEFAULT_MODEL);
   if (!MODELS[selectedModel]) selectedModel = DEFAULT_MODEL;
-  let evalDepth = Number(GM_getValue('depth', 16));
-  if (!DEPTHS.includes(evalDepth)) evalDepth = 16;
+  let evalDepth = clampDepth(GM_getValue('depth', 16), 16);
+  let suggest2 = Boolean(GM_getValue('suggest2', false));
+  let suggest2Depth = clampDepth(GM_getValue('suggest2Depth', 8), 8);
 
   const HOTKEY_MODS = ['Ctrl', 'Alt', 'Shift', 'Meta'];
   const HOTKEY_MOD_CODES = new Set([
@@ -332,10 +340,33 @@
     }
   }
 
-  function setDepth(n) {
+  function setDepth(value) {
+    const n = clampDepth(value, evalDepth);
+    if (depthInput) depthInput.value = String(n);
+    if (n === evalDepth) return n;
     evalDepth = n;
     GM_setValue('depth', n);
     refreshEval();
+    return n;
+  }
+
+  function setSuggest2(on) {
+    suggest2 = Boolean(on);
+    GM_setValue('suggest2', suggest2);
+    if (suggest2RowEl) suggest2RowEl.setAttribute('aria-checked', String(suggest2));
+    syncSuggestRows();
+    if (!suggest2) clearAltSuggestion();
+    if (suggestEnabled) refreshEval();
+  }
+
+  function setSuggest2Depth(value) {
+    const n = clampDepth(value, suggest2Depth);
+    if (suggest2DepthInput) suggest2DepthInput.value = String(n);
+    if (n === suggest2Depth) return n;
+    suggest2Depth = n;
+    GM_setValue('suggest2Depth', n);
+    if (suggestEnabled && suggest2) refreshEval();
+    return n;
   }
 
   /* ------------------------------------------------------------------ */
@@ -862,6 +893,20 @@
     .pick.keybind { min-width: 96px; text-align: center; }
     .pick.keybind.wait { color: #81b64c; }
     .opt input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: #81b64c; cursor: pointer; }
+    .opt input[type="number"] {
+      flex: none;
+      width: 78px;
+      height: 30px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 6px;
+      background: #32302e;
+      color: #fff;
+      font: 600 13px/1 "Chess Sans", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      text-align: right;
+      box-sizing: border-box;
+    }
+    .opt input[type="number"]:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
     .opt b {
       flex: none;
       width: 36px;
@@ -1035,7 +1080,10 @@
   let nerfEloOpt = null;
   let nerfEloSel = null;
   let nerfEloVal = null;
-  let depthSel = null;
+  let depthInput = null;
+  let suggest2RowEl = null;
+  let suggest2DepthOpt = null;
+  let suggest2DepthInput = null;
   let moveInfoEl = null;
   let moveNameEl = null;
   let moveScoreEl = null;
@@ -1044,6 +1092,11 @@
   let moveInfo = null;
   let keybindBtnEl = null;
   let panelRoot = null;
+
+  function syncSuggestRows() {
+    if (suggest2RowEl) suggest2RowEl.hidden = !suggestEnabled;
+    if (suggest2DepthOpt) suggest2DepthOpt.hidden = !suggestEnabled || !suggest2;
+  }
 
   function buildPanel() {
     host = document.createElement('div');
@@ -1094,6 +1147,19 @@
             <span class="lbl">Move suggestion</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
+          <button class="row" type="button" role="switch" data-k="suggest2" aria-checked="${suggest2}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M4 19 14 9M8 9h6v6M19 4l-3 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Second arrow</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
+          <label class="opt suggest2-depth">
+            <span class="lbl">Second depth</span>
+            <input class="suggest2-depth-input" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Second arrow depth">
+          </label>
           <button class="row" type="button" role="switch" data-k="threat" aria-checked="${threatEnabled}">
             <span class="ico">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -1172,7 +1238,7 @@
           </label>
           <label class="opt">
             <span class="lbl">Depth</span>
-            <select class="pick depth" aria-label="Depth"></select>
+            <input class="depth" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Depth">
           </label>
         </div>
       </aside>`;
@@ -1181,6 +1247,12 @@
     rowEl.addEventListener('click', () => setEvalEnabled(!evalEnabled));
     suggestRowEl = root.querySelector('.row[data-k="suggest"]');
     suggestRowEl.addEventListener('click', () => setSuggestEnabled(!suggestEnabled));
+    suggest2RowEl = root.querySelector('.row[data-k="suggest2"]');
+    suggest2RowEl.addEventListener('click', () => setSuggest2(!suggest2));
+    suggest2DepthOpt = root.querySelector('.suggest2-depth');
+    suggest2DepthInput = root.querySelector('.suggest2-depth-input');
+    suggest2DepthInput.value = String(suggest2Depth);
+    suggest2DepthInput.addEventListener('change', () => setSuggest2Depth(suggest2DepthInput.value));
     threatRowEl = root.querySelector('.row[data-k="threat"]');
     threatRowEl.addEventListener('click', () => setThreatEnabled(!threatEnabled));
     autoRowEl = root.querySelector('.row[data-k="auto"]');
@@ -1209,18 +1281,11 @@
     nerfEloSel.addEventListener('input', () => { nerfEloVal.textContent = nerfEloSel.value; });
     nerfEloSel.addEventListener('change', () => setNerfElo(nerfEloSel.value));
     syncAutoRows();
+    syncSuggestRows();
 
-    depthSel = root.querySelector('.depth');
-    for (const d of DEPTHS) {
-      const o = document.createElement('option');
-      o.value = o.textContent = String(d);
-      depthSel.appendChild(o);
-    }
-    depthSel.value = String(evalDepth);
-    depthSel.addEventListener('change', () => {
-      const n = Number(depthSel.value);
-      if (DEPTHS.includes(n)) setDepth(n);
-    });
+    depthInput = root.querySelector('.depth');
+    depthInput.value = String(evalDepth);
+    depthInput.addEventListener('change', () => setDepth(depthInput.value));
 
     const bindPreset = (selCls, boxCls, getPreset, setPreset, getCustom, setCustom) => {
       const sel = root.querySelector(selCls);
@@ -1642,12 +1707,18 @@
   /* ------------------------------------------------------------------ */
 
   const SUGGEST_TAG = 'knightmare-suggest';
+  const SUGGEST2_TAG = 'knightmare-suggest2';
   const THREAT_TAG = 'knightmare-threat';
   let suggestBoard = null;
   let suggestFen = '';
   let suggestUci = '';
   let suggestSide = 'w';
   let suggestMark = null;
+  let suggest2Board = null;
+  let suggest2Fen = '';
+  let suggest2Uci = '';
+  let suggest2Side = 'w';
+  let suggest2Mark = null;
   let keyPending = null;
   let keyPreview = null;
   let keyPlayedFen = '';
@@ -1677,56 +1748,72 @@
     return false;
   }
 
-  function isSuggestMark(m, uci) {
+  function isSuggestMark(m, uci, tag) {
     if (!m) return false;
+    const t = tag || SUGGEST_TAG;
     if (m.tags && typeof m.tags.includes === 'function') {
-      if (m.tags.includes(SUGGEST_TAG)) return true;
-      if (m.tags.includes(THREAT_TAG)) return false;
+      if (m.tags.includes(t)) return true;
+      if (m.tags.includes(THREAT_TAG) || m.tags.includes(SUGGEST_TAG) || m.tags.includes(SUGGEST2_TAG)) return false;
     }
     const from = uci ? uci.slice(0, 2) : '';
     const to = uci ? uci.slice(2, 4) : '';
     return Boolean(from && to && m.type === 'arrow' && m.data && m.data.from === from && m.data.to === to);
   }
 
-  function hasSuggestMark(mk, uci) {
+  function getSuggestMark(tag) {
+    return tag === SUGGEST2_TAG ? suggest2Mark : suggestMark;
+  }
+
+  function setSuggestMark(tag, mark) {
+    if (tag === SUGGEST2_TAG) suggest2Mark = mark;
+    else suggestMark = mark;
+  }
+
+  function hasSuggestMark(mk, uci, tag) {
     if (!mk) return false;
     try {
       if (typeof mk.getAll === 'function') {
-        return (mk.getAll() || []).some((m) => isSuggestMark(m, uci));
+        return (mk.getAll() || []).some((m) => isSuggestMark(m, uci, tag));
       }
     } catch (_) {}
-    return Boolean(suggestMark);
+    return Boolean(getSuggestMark(tag));
   }
 
-  function removeSuggestMarks(mk, uci) {
+  function removeSuggestMarks(mk, uci, tag) {
     if (!mk) return;
+    const t = tag || SUGGEST_TAG;
     try {
       if (typeof mk.getAll === 'function' && typeof mk.removeOne === 'function') {
         let found = false;
         for (const m of (mk.getAll() || [])) {
-          if (isSuggestMark(m, uci)) {
+          if (isSuggestMark(m, uci, t)) {
             found = true;
             mk.removeOne(m.key ?? m);
           }
         }
-        if (found) { suggestMark = null; return; }
+        if (found) { setSuggestMark(t, null); return; }
       }
-      if (suggestMark && typeof mk.removeOne === 'function') {
-        mk.removeOne(suggestMark.key ?? suggestMark);
-        suggestMark = null;
+      const mark = getSuggestMark(t);
+      if (mark && typeof mk.removeOne === 'function') {
+        mk.removeOne(mark.key ?? mark);
+        setSuggestMark(t, null);
       }
     } catch (_) {}
   }
 
-  function clearSuggestionMarks() {
-    if (!suggestBoard && !suggestUci && !suggestMark && !suggestFen) return;
+  function markBoards() {
     const boards = [];
-    if (suggestBoard) boards.push(suggestBoard);
-    const board = findBoard();
-    if (board && !boards.includes(board)) boards.push(board);
-    for (const b of boards) {
+    for (const b of [suggestBoard, suggest2Board, findBoard()]) {
+      if (b && !boards.includes(b)) boards.push(b);
+    }
+    return boards;
+  }
+
+  function clearPrimaryMarks() {
+    if (!suggestBoard && !suggestUci && !suggestMark && !suggestFen) return;
+    for (const b of markBoards()) {
       const game = getGame(b);
-      if (game && game.markings) removeSuggestMarks(game.markings, suggestUci);
+      if (game && game.markings) removeSuggestMarks(game.markings, suggestUci, SUGGEST_TAG);
     }
     suggestBoard = null;
     suggestFen = '';
@@ -1735,33 +1822,83 @@
     suggestMark = null;
   }
 
+  function clearAltMarks() {
+    if (!suggest2Board && !suggest2Uci && !suggest2Mark && !suggest2Fen) return;
+    for (const b of markBoards()) {
+      const game = getGame(b);
+      if (game && game.markings) removeSuggestMarks(game.markings, suggest2Uci, SUGGEST2_TAG);
+    }
+    suggest2Board = null;
+    suggest2Fen = '';
+    suggest2Uci = '';
+    suggest2Side = 'w';
+    suggest2Mark = null;
+  }
+
+  function altShadowed() {
+    return Boolean(suggestFen && suggestFen === suggest2Fen && suggestUci && suggestUci === suggest2Uci);
+  }
+
+  function clearSuggestionMarks() {
+    clearPrimaryMarks();
+    clearAltMarks();
+  }
+
   function clearSuggestion() {
     clearSuggestionMarks();
     setMoveInfo(null);
   }
 
-  function addSuggestion(board, fen, uci, side) {
+  function clearAltSuggestion() {
+    clearAltMarks();
+  }
+
+  function drawArrow(board, uci, tag, color) {
+    const game = getGame(board);
+    const mk = game && game.markings;
+    if (!mk || typeof mk.addOne !== 'function') return null;
+    const data = { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+    if (color) data.color = color;
+    try {
+      return mk.addOne({ type: 'arrow', tags: ['Arrows', tag], data }) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function refreshAltMark(board) {
+    if (!suggest2Uci || !suggest2Fen || !board || suggest2Board !== board) return;
+    if (suggest2Fen !== readFen(board)) return;
     const game = getGame(board);
     const mk = game && game.markings;
     if (!mk || typeof mk.addOne !== 'function') return;
-    clearSuggestionMarks();
-    try {
-      suggestMark = mk.addOne({
-        type: 'arrow',
-        tags: ['Arrows', SUGGEST_TAG],
-        data: { from: uci.slice(0, 2), to: uci.slice(2, 4) },
-      }) || null;
-      suggestBoard = board;
-      suggestFen = fen;
-      suggestUci = uci;
-      suggestSide = side;
-    } catch (_) {
-      suggestBoard = null;
-      suggestFen = '';
-      suggestUci = '';
-      suggestSide = 'w';
-      suggestMark = null;
+    if (altShadowed()) {
+      if (hasSuggestMark(mk, suggest2Uci, SUGGEST2_TAG)) removeSuggestMarks(mk, suggest2Uci, SUGGEST2_TAG);
+      suggest2Mark = null;
+      return;
     }
+    if (!hasSuggestMark(mk, suggest2Uci, SUGGEST2_TAG)) {
+      suggest2Mark = drawArrow(board, suggest2Uci, SUGGEST2_TAG, '#4da3ff');
+    }
+  }
+
+  function addSuggestion(board, fen, uci, side) {
+    clearPrimaryMarks();
+    suggestBoard = board;
+    suggestFen = fen;
+    suggestUci = uci;
+    suggestSide = side;
+    if (board) suggestMark = drawArrow(board, uci, SUGGEST_TAG);
+    refreshAltMark(board);
+  }
+
+  function addSuggestion2(board, fen, uci, side) {
+    clearAltMarks();
+    suggest2Board = board;
+    suggest2Fen = fen;
+    suggest2Uci = uci;
+    suggest2Side = side;
+    refreshAltMark(board);
   }
 
   function setSuggestion(fen, uci, side, cand) {
@@ -1778,33 +1915,69 @@
     const info = cand || { move: uci, pv: [uci] };
     if (suggestFen === fen && suggestUci === uci && suggestBoard === board) {
       setMoveInfo(info, fen, side);
+      refreshAltMark(board);
       return;
     }
     addSuggestion(board, fen, uci, side);
     setMoveInfo(info, fen, side);
   }
 
+  function setSuggestion2(fen, uci, side) {
+    if (!suggestEnabled || !suggest2 || !uci || uci.length < 4) {
+      clearAltSuggestion();
+      return;
+    }
+    const board = findBoard();
+    if (!board || readFen(board) !== fen) return;
+    if (!suggestForUser(board, side) || suggestBoardOver(board)) {
+      clearAltSuggestion();
+      return;
+    }
+    if (suggest2Fen === fen && suggest2Uci === uci && suggest2Board === board) {
+      refreshAltMark(board);
+      return;
+    }
+    addSuggestion2(board, fen, uci, side);
+  }
+
   function ensureSuggestion(board, fen) {
-    if (!(suggestEnabled || keyPreviewOn(fen)) || !suggestUci || !suggestFen) return;
-    if (suggestBoard !== board || fen !== suggestFen) {
-      if (keyPreviewOn(fen) && keyPreview.cand) {
-        showKeyPreview(board, fen, keyPreview.side, keyPreview.cand);
-        return;
-      }
+    if (!suggestEnabled && !keyPreviewOn(fen)) {
       clearSuggestion();
       return;
     }
-    if (!suggestForUser(board, suggestSide) || suggestBoardOver(board)) {
-      clearSuggestion();
-      if (keyPreviewOn(fen)) keyPreview = null;
+    if (!suggestUci && !suggest2Uci) return;
+    if (keyPreviewOn(fen) && keyPreview.cand && (!suggestUci || suggestFen !== fen)) {
+      showKeyPreview(board, fen, keyPreview.side, keyPreview.cand);
       return;
     }
+    const over = suggestBoardOver(board);
     const game = getGame(board);
     const mk = game && game.markings;
-    if (!mk || typeof mk.addOne !== 'function' || hasSuggestMark(mk, suggestUci)) return;
-    const uci = suggestUci, side = suggestSide;
-    clearSuggestionMarks();
-    addSuggestion(board, fen, uci, side);
+    if (suggestUci && suggestFen) {
+      if (fen !== suggestFen || !suggestForUser(board, suggestSide) || over) {
+        clearSuggestion();
+        if (keyPreviewOn(fen)) keyPreview = null;
+        return;
+      }
+      if (suggestBoard !== board) {
+        const uci = suggestUci, side = suggestSide;
+        addSuggestion(board, fen, uci, side);
+      } else if (mk && typeof mk.addOne === 'function' && !hasSuggestMark(mk, suggestUci, SUGGEST_TAG)) {
+        const uci = suggestUci, side = suggestSide;
+        clearPrimaryMarks();
+        addSuggestion(board, fen, uci, side);
+      }
+    }
+    if (suggestEnabled && suggest2Uci && suggest2Fen) {
+      if (fen !== suggest2Fen || !suggestForUser(board, suggest2Side) || over) {
+        clearAltSuggestion();
+        return;
+      }
+      if (suggest2Board !== board) {
+        const uci = suggest2Uci, side = suggest2Side;
+        addSuggestion2(board, fen, uci, side);
+      } else if (mk && typeof mk.addOne === 'function') refreshAltMark(board);
+    }
   }
 
   function keyPreviewOn(fen) {
@@ -1818,7 +1991,7 @@
   }
 
   function proposalCandidate(fen, side) {
-    if (!searchTop || !searchTop.move || searchFen !== fen) return null;
+    if (!searchFinal || !searchTop || !searchTop.move || searchFen !== fen) return null;
     if (suggestFocus === 'balanced') return searchTop;
     const styled = pickCandidate(searchCands, fen, side, suggestFocus, suggestCustom);
     return styled && styled.move ? styled : searchTop;
@@ -1902,6 +2075,7 @@
     suggestEnabled = Boolean(on);
     GM_setValue('suggest', suggestEnabled);
     if (suggestRowEl) suggestRowEl.setAttribute('aria-checked', String(suggestEnabled));
+    syncSuggestRows();
     resetKeyAction();
     if (!suggestEnabled) {
       clearSuggestion();
@@ -2214,7 +2388,8 @@
   }
 
   function pickAutoMove(plan) {
-    if (!searchTop || !searchTop.move) return '';
+    if (!searchFinal || !searchTop || !searchTop.move) return '';
+    if (plan && searchFen !== plan.fen) return '';
     let pick = searchTop;
     if (suggestFocus !== 'balanced') {
       const styled = pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
@@ -2596,35 +2771,121 @@
   let engineWasmUrl = '';
   let engineCodeUrl = '';
   let searchCands = new Map();
-  let searchCandDepth = 0;
   let searchTop = null;
+  let searchFinal = false;
+  let liveCands = new Map();
+  let liveTop = null;
+  let liveDepth = 0;
+  let altCands = new Map();
+  let altTop = null;
+  let altFinal = false;
+  let altFen = '';
+  let altSide = 'w';
   let tbToken = 0;
   let tbFen = '';
   let lastRawFen = '';
 
-  function publishSearch(topChanged) {
-    if (!searchTop) return;
-    if (evalEnabled && (evalFocus !== 'balanced' || topChanged)) {
-      const chosen = evalFocus === 'balanced'
-        ? searchTop
-        : pickCandidate(searchCands, searchFen, searchSide, evalFocus, focusCustom);
-      if (chosen) {
-        let val = chosen.val * (searchSide === 'w' ? 1 : -1);
-        if (chosen.type === 'mate') {
-          if (val === 0) val = searchSide === 'w' ? -999 : 999;
-          updateBar(null, val);
-        } else {
-          updateBar(val, null);
-        }
-      }
+  function pickFrom(cands, top, preset, custom) {
+    if (!top || !top.move) return null;
+    if (preset === 'balanced') return top;
+    return pickCandidate(cands, searchFen, searchSide, preset, custom) || top;
+  }
+
+  function publishEval() {
+    if (!liveTop || !evalEnabled) return;
+    const chosen = pickFrom(liveCands, liveTop, evalFocus, focusCustom);
+    if (!chosen) return;
+    let val = chosen.val * (searchSide === 'w' ? 1 : -1);
+    if (chosen.type === 'mate') {
+      if (val === 0) val = searchSide === 'w' ? -999 : 999;
+      updateBar(null, val);
+    } else {
+      updateBar(val, null);
     }
-    if (suggestEnabled && searchTop.move && (suggestFocus !== 'balanced' || topChanged)) {
-      const sc = suggestFocus === 'balanced'
-        ? searchTop
-        : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
-      if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
+  }
+
+  function publishSuggestion() {
+    if (!searchFinal || !suggestEnabled || !searchTop || !searchTop.move) return;
+    const sc = pickFrom(searchCands, searchTop, suggestFocus, suggestCustom);
+    if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
+  }
+
+  function publishAltSuggestion() {
+    if (!suggestEnabled || !suggest2 || !altTop || !altTop.move || !altFen) return;
+    const sc = pickFrom(altCands, altTop, suggestFocus, suggestCustom);
+    if (sc && sc.move) setSuggestion2(altFen, sc.move, altSide);
+  }
+
+  function reconcileTop(cands, top, bestMove) {
+    const cur = cands.get(1) || top;
+    if (!cur || !cur.move) {
+      const c = { type: 'cp', val: 0, move: bestMove, pv: [bestMove] };
+      cands.set(1, c);
+      return c;
     }
+    if (cur.move === bestMove) return cur;
+    let picked = null;
+    for (const c of cands.values()) {
+      if (c && c.move === bestMove) { picked = c; break; }
+    }
+    if (picked) {
+      for (const [r, c] of [...cands]) if (c === picked) cands.delete(r);
+      cands.set(1, picked);
+      return picked;
+    }
+    const c = { ...cur, move: bestMove, pv: [bestMove, ...(cur.pv || []).filter((m) => m !== bestMove)] };
+    cands.set(1, c);
+    return c;
+  }
+
+  function finalizeMain() {
+    if (searchFinal) return;
+    searchCands = new Map(liveCands);
+    searchTop = liveTop;
+    searchFinal = true;
+    publishSuggestion();
     updateKeyAction();
+    armAutoMove();
+  }
+
+  function finalizeAlt() {
+    if (altFinal || !suggestEnabled || !suggest2 || suggest2Depth === evalDepth) return;
+    altCands = new Map(liveCands);
+    altTop = liveTop;
+    altFinal = true;
+    altFen = searchFen;
+    altSide = searchSide;
+    publishAltSuggestion();
+  }
+
+  function captureDepth(d) {
+    if (!lastFen || !d || searchFen !== lastFen || tbFen === lastFen) return;
+    if (d === evalDepth) finalizeMain();
+    if (d === suggest2Depth && d !== evalDepth) finalizeAlt();
+  }
+
+  function finishSearch(bestMove) {
+    const bm = bestMove && bestMove !== '(none)' && bestMove !== '0000' ? bestMove : '';
+    if (!bm) {
+      liveCands.clear();
+      liveTop = null;
+      searchCands = new Map();
+      searchTop = null;
+      searchFinal = true;
+      altCands = new Map();
+      altTop = null;
+      altFinal = false;
+      altFen = '';
+      clearAltSuggestion();
+      clearSuggestion();
+      updateKeyAction();
+      return;
+    }
+    liveTop = reconcileTop(liveCands, liveTop, bm);
+    publishEval();
+    captureDepth(liveDepth);
+    if (!searchFinal) finalizeMain();
+    if (!altFinal) finalizeAlt();
   }
 
   function onEngineLine(line) {
@@ -2639,13 +2900,8 @@
     if (line.startsWith('bestmove')) {
       searching = false;
       stopSent = false;
-      if (tbFen !== lastFen || !lastFen) {
-        const bm = line.split(/\s+/)[1] || '';
-        if (!bm || bm === '(none)' || bm === '0000') {
-          searchTop = null;
-          searchCands.clear();
-          clearSuggestion();
-        }
+      if (lastFen && searchFen === lastFen && tbFen !== lastFen && !pendingFen) {
+        finishSearch(line.split(/\s+/)[1] || '');
         armAutoMove();
       }
       if (pendingFen && engineWanted()) startSearch();
@@ -2662,22 +2918,30 @@
       const rank = mp ? parseInt(mp[1], 10) : 1;
       const dm = / depth (\d+)/.exec(line);
       const depth = dm ? parseInt(dm[1], 10) : 0;
-      if (depth < searchCandDepth) return;
-      if (depth > searchCandDepth) {
-        searchCandDepth = depth;
-        searchCands.clear();
+      if (depth < liveDepth) return;
+      if (depth > liveDepth) {
+        captureDepth(liveDepth);
+        liveDepth = depth;
+        liveCands = new Map();
+        liveTop = null;
       }
-      const prev = searchCands.get(rank);
+      const prev = liveCands.get(rank);
       const cand = {
         type,
         val: rawVal,
         move: pv[0] || ((prev && prev.move) || ''),
         pv: pv.length ? pv : ((prev && prev.pv) || []),
       };
-      searchCands.set(rank, cand);
-      if (rank === 1) searchTop = cand;
-      publishSearch(rank === 1);
+      liveCands.set(rank, cand);
+      if (rank === 1) {
+        liveTop = cand;
+        publishEval();
+      }
     }
+  }
+
+  function targetSearchDepth() {
+    return suggestEnabled && suggest2 ? Math.max(evalDepth, suggest2Depth) : evalDepth;
   }
 
   function startSearch() {
@@ -2688,9 +2952,17 @@
     searching = true;
     stopSent = false;
     tbFen = '';
-    searchCandDepth = 0;
-    searchCands.clear();
+    liveDepth = 0;
+    liveCands = new Map();
+    liveTop = null;
+    searchCands = new Map();
     searchTop = null;
+    searchFinal = false;
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
+    clearAltSuggestion();
     const eloOn = autoPlay && humanize && nerf;
     const need5 =
       (evalEnabled && evalFocus !== 'balanced') ||
@@ -2698,7 +2970,7 @@
       (autoPlay && suggestFocus !== 'balanced') ||
       (Boolean(keyPending || keyPreview) && suggestFocus !== 'balanced');
     const multi = need5 ? 5 : (autoPlay && humanize ? 2 : 1);
-    let go = 'go depth ' + evalDepth;
+    let go = 'go depth ' + targetSearchDepth();
     if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
       const left = autoPlan.deadline - performance.now();
       const mtCap = Math.min(1200, 300 + 40 * evalDepth);
@@ -2757,8 +3029,8 @@
     const side = fen.split(' ')[1] || 'w';
     searchFen = fen;
     searchSide = side;
-    searchCandDepth = 99;
-    searchCands.clear();
+    liveDepth = 99;
+    searchCands = new Map();
     const moves = Array.isArray(data.moves) ? data.moves : [];
     for (let i = 0; i < Math.min(8, moves.length); i++) {
       const c = tbMoveCand(moves[i]);
@@ -2766,9 +3038,20 @@
       searchCands.set(i + 1, c);
     }
     searchTop = searchCands.get(1) || null;
+    searchFinal = true;
+    liveCands = new Map(searchCands);
+    liveTop = searchTop;
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
+    clearAltSuggestion();
     const root = tbRootCand(data, searchTop ? searchTop.move : '');
-    if (searchTop) publishSearch(true);
-    else {
+    if (searchTop) {
+      publishEval();
+      publishSuggestion();
+      updateKeyAction();
+    } else {
       if (evalEnabled) {
         const val = root.val * (side === 'w' ? 1 : -1);
         if (root.type === 'mate') updateBar(null, val); else updateBar(val, null);
@@ -2819,9 +3102,16 @@
     tbFen = '';
     searchFen = '';
     pendingFen = '';
-    searchCands.clear();
-    searchCandDepth = 0;
+    searchCands = new Map();
+    liveCands = new Map();
+    liveTop = null;
+    liveDepth = 0;
     searchTop = null;
+    searchFinal = false;
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
   }
 
   async function loadModelData(id) {
@@ -2874,15 +3164,23 @@
   }
 
   function requestEval(fen) {
+    clearAltSuggestion();
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
     if (tbViable(fen)) {
       const token = ++tbToken;
       tbFen = fen;
       pendingFen = '';
       searchFen = fen;
       searchSide = fen.split(' ')[1] || 'w';
-      searchCandDepth = 0;
-      searchCands.clear();
+      liveDepth = 0;
+      liveCands = new Map();
+      liveTop = null;
+      searchCands = new Map();
       searchTop = null;
+      searchFinal = false;
       if (searching && !stopSent) {
         stopSent = true;
         worker.postMessage('stop');
@@ -2893,6 +3191,7 @@
     tbToken++;
     tbFen = '';
     pendingFen = fen;
+    searchFinal = false;
     if (!engineReady || !worker) {
       ensureEngine();
       return;

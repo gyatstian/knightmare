@@ -3,12 +3,18 @@
   /* ------------------------------------------------------------------ */
 
   const SUGGEST_TAG = 'knightmare-suggest';
+  const SUGGEST2_TAG = 'knightmare-suggest2';
   const THREAT_TAG = 'knightmare-threat';
   let suggestBoard = null;
   let suggestFen = '';
   let suggestUci = '';
   let suggestSide = 'w';
   let suggestMark = null;
+  let suggest2Board = null;
+  let suggest2Fen = '';
+  let suggest2Uci = '';
+  let suggest2Side = 'w';
+  let suggest2Mark = null;
   let keyPending = null;
   let keyPreview = null;
   let keyPlayedFen = '';
@@ -38,56 +44,72 @@
     return false;
   }
 
-  function isSuggestMark(m, uci) {
+  function isSuggestMark(m, uci, tag) {
     if (!m) return false;
+    const t = tag || SUGGEST_TAG;
     if (m.tags && typeof m.tags.includes === 'function') {
-      if (m.tags.includes(SUGGEST_TAG)) return true;
-      if (m.tags.includes(THREAT_TAG)) return false;
+      if (m.tags.includes(t)) return true;
+      if (m.tags.includes(THREAT_TAG) || m.tags.includes(SUGGEST_TAG) || m.tags.includes(SUGGEST2_TAG)) return false;
     }
     const from = uci ? uci.slice(0, 2) : '';
     const to = uci ? uci.slice(2, 4) : '';
     return Boolean(from && to && m.type === 'arrow' && m.data && m.data.from === from && m.data.to === to);
   }
 
-  function hasSuggestMark(mk, uci) {
+  function getSuggestMark(tag) {
+    return tag === SUGGEST2_TAG ? suggest2Mark : suggestMark;
+  }
+
+  function setSuggestMark(tag, mark) {
+    if (tag === SUGGEST2_TAG) suggest2Mark = mark;
+    else suggestMark = mark;
+  }
+
+  function hasSuggestMark(mk, uci, tag) {
     if (!mk) return false;
     try {
       if (typeof mk.getAll === 'function') {
-        return (mk.getAll() || []).some((m) => isSuggestMark(m, uci));
+        return (mk.getAll() || []).some((m) => isSuggestMark(m, uci, tag));
       }
     } catch (_) {}
-    return Boolean(suggestMark);
+    return Boolean(getSuggestMark(tag));
   }
 
-  function removeSuggestMarks(mk, uci) {
+  function removeSuggestMarks(mk, uci, tag) {
     if (!mk) return;
+    const t = tag || SUGGEST_TAG;
     try {
       if (typeof mk.getAll === 'function' && typeof mk.removeOne === 'function') {
         let found = false;
         for (const m of (mk.getAll() || [])) {
-          if (isSuggestMark(m, uci)) {
+          if (isSuggestMark(m, uci, t)) {
             found = true;
             mk.removeOne(m.key ?? m);
           }
         }
-        if (found) { suggestMark = null; return; }
+        if (found) { setSuggestMark(t, null); return; }
       }
-      if (suggestMark && typeof mk.removeOne === 'function') {
-        mk.removeOne(suggestMark.key ?? suggestMark);
-        suggestMark = null;
+      const mark = getSuggestMark(t);
+      if (mark && typeof mk.removeOne === 'function') {
+        mk.removeOne(mark.key ?? mark);
+        setSuggestMark(t, null);
       }
     } catch (_) {}
   }
 
-  function clearSuggestionMarks() {
-    if (!suggestBoard && !suggestUci && !suggestMark && !suggestFen) return;
+  function markBoards() {
     const boards = [];
-    if (suggestBoard) boards.push(suggestBoard);
-    const board = findBoard();
-    if (board && !boards.includes(board)) boards.push(board);
-    for (const b of boards) {
+    for (const b of [suggestBoard, suggest2Board, findBoard()]) {
+      if (b && !boards.includes(b)) boards.push(b);
+    }
+    return boards;
+  }
+
+  function clearPrimaryMarks() {
+    if (!suggestBoard && !suggestUci && !suggestMark && !suggestFen) return;
+    for (const b of markBoards()) {
       const game = getGame(b);
-      if (game && game.markings) removeSuggestMarks(game.markings, suggestUci);
+      if (game && game.markings) removeSuggestMarks(game.markings, suggestUci, SUGGEST_TAG);
     }
     suggestBoard = null;
     suggestFen = '';
@@ -96,33 +118,83 @@
     suggestMark = null;
   }
 
+  function clearAltMarks() {
+    if (!suggest2Board && !suggest2Uci && !suggest2Mark && !suggest2Fen) return;
+    for (const b of markBoards()) {
+      const game = getGame(b);
+      if (game && game.markings) removeSuggestMarks(game.markings, suggest2Uci, SUGGEST2_TAG);
+    }
+    suggest2Board = null;
+    suggest2Fen = '';
+    suggest2Uci = '';
+    suggest2Side = 'w';
+    suggest2Mark = null;
+  }
+
+  function altShadowed() {
+    return Boolean(suggestFen && suggestFen === suggest2Fen && suggestUci && suggestUci === suggest2Uci);
+  }
+
+  function clearSuggestionMarks() {
+    clearPrimaryMarks();
+    clearAltMarks();
+  }
+
   function clearSuggestion() {
     clearSuggestionMarks();
     setMoveInfo(null);
   }
 
-  function addSuggestion(board, fen, uci, side) {
+  function clearAltSuggestion() {
+    clearAltMarks();
+  }
+
+  function drawArrow(board, uci, tag, color) {
+    const game = getGame(board);
+    const mk = game && game.markings;
+    if (!mk || typeof mk.addOne !== 'function') return null;
+    const data = { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+    if (color) data.color = color;
+    try {
+      return mk.addOne({ type: 'arrow', tags: ['Arrows', tag], data }) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function refreshAltMark(board) {
+    if (!suggest2Uci || !suggest2Fen || !board || suggest2Board !== board) return;
+    if (suggest2Fen !== readFen(board)) return;
     const game = getGame(board);
     const mk = game && game.markings;
     if (!mk || typeof mk.addOne !== 'function') return;
-    clearSuggestionMarks();
-    try {
-      suggestMark = mk.addOne({
-        type: 'arrow',
-        tags: ['Arrows', SUGGEST_TAG],
-        data: { from: uci.slice(0, 2), to: uci.slice(2, 4) },
-      }) || null;
-      suggestBoard = board;
-      suggestFen = fen;
-      suggestUci = uci;
-      suggestSide = side;
-    } catch (_) {
-      suggestBoard = null;
-      suggestFen = '';
-      suggestUci = '';
-      suggestSide = 'w';
-      suggestMark = null;
+    if (altShadowed()) {
+      if (hasSuggestMark(mk, suggest2Uci, SUGGEST2_TAG)) removeSuggestMarks(mk, suggest2Uci, SUGGEST2_TAG);
+      suggest2Mark = null;
+      return;
     }
+    if (!hasSuggestMark(mk, suggest2Uci, SUGGEST2_TAG)) {
+      suggest2Mark = drawArrow(board, suggest2Uci, SUGGEST2_TAG, '#4da3ff');
+    }
+  }
+
+  function addSuggestion(board, fen, uci, side) {
+    clearPrimaryMarks();
+    suggestBoard = board;
+    suggestFen = fen;
+    suggestUci = uci;
+    suggestSide = side;
+    if (board) suggestMark = drawArrow(board, uci, SUGGEST_TAG);
+    refreshAltMark(board);
+  }
+
+  function addSuggestion2(board, fen, uci, side) {
+    clearAltMarks();
+    suggest2Board = board;
+    suggest2Fen = fen;
+    suggest2Uci = uci;
+    suggest2Side = side;
+    refreshAltMark(board);
   }
 
   function setSuggestion(fen, uci, side, cand) {
@@ -139,33 +211,69 @@
     const info = cand || { move: uci, pv: [uci] };
     if (suggestFen === fen && suggestUci === uci && suggestBoard === board) {
       setMoveInfo(info, fen, side);
+      refreshAltMark(board);
       return;
     }
     addSuggestion(board, fen, uci, side);
     setMoveInfo(info, fen, side);
   }
 
+  function setSuggestion2(fen, uci, side) {
+    if (!suggestEnabled || !suggest2 || !uci || uci.length < 4) {
+      clearAltSuggestion();
+      return;
+    }
+    const board = findBoard();
+    if (!board || readFen(board) !== fen) return;
+    if (!suggestForUser(board, side) || suggestBoardOver(board)) {
+      clearAltSuggestion();
+      return;
+    }
+    if (suggest2Fen === fen && suggest2Uci === uci && suggest2Board === board) {
+      refreshAltMark(board);
+      return;
+    }
+    addSuggestion2(board, fen, uci, side);
+  }
+
   function ensureSuggestion(board, fen) {
-    if (!(suggestEnabled || keyPreviewOn(fen)) || !suggestUci || !suggestFen) return;
-    if (suggestBoard !== board || fen !== suggestFen) {
-      if (keyPreviewOn(fen) && keyPreview.cand) {
-        showKeyPreview(board, fen, keyPreview.side, keyPreview.cand);
-        return;
-      }
+    if (!suggestEnabled && !keyPreviewOn(fen)) {
       clearSuggestion();
       return;
     }
-    if (!suggestForUser(board, suggestSide) || suggestBoardOver(board)) {
-      clearSuggestion();
-      if (keyPreviewOn(fen)) keyPreview = null;
+    if (!suggestUci && !suggest2Uci) return;
+    if (keyPreviewOn(fen) && keyPreview.cand && (!suggestUci || suggestFen !== fen)) {
+      showKeyPreview(board, fen, keyPreview.side, keyPreview.cand);
       return;
     }
+    const over = suggestBoardOver(board);
     const game = getGame(board);
     const mk = game && game.markings;
-    if (!mk || typeof mk.addOne !== 'function' || hasSuggestMark(mk, suggestUci)) return;
-    const uci = suggestUci, side = suggestSide;
-    clearSuggestionMarks();
-    addSuggestion(board, fen, uci, side);
+    if (suggestUci && suggestFen) {
+      if (fen !== suggestFen || !suggestForUser(board, suggestSide) || over) {
+        clearSuggestion();
+        if (keyPreviewOn(fen)) keyPreview = null;
+        return;
+      }
+      if (suggestBoard !== board) {
+        const uci = suggestUci, side = suggestSide;
+        addSuggestion(board, fen, uci, side);
+      } else if (mk && typeof mk.addOne === 'function' && !hasSuggestMark(mk, suggestUci, SUGGEST_TAG)) {
+        const uci = suggestUci, side = suggestSide;
+        clearPrimaryMarks();
+        addSuggestion(board, fen, uci, side);
+      }
+    }
+    if (suggestEnabled && suggest2Uci && suggest2Fen) {
+      if (fen !== suggest2Fen || !suggestForUser(board, suggest2Side) || over) {
+        clearAltSuggestion();
+        return;
+      }
+      if (suggest2Board !== board) {
+        const uci = suggest2Uci, side = suggest2Side;
+        addSuggestion2(board, fen, uci, side);
+      } else if (mk && typeof mk.addOne === 'function') refreshAltMark(board);
+    }
   }
 
   function keyPreviewOn(fen) {
@@ -179,7 +287,7 @@
   }
 
   function proposalCandidate(fen, side) {
-    if (!searchTop || !searchTop.move || searchFen !== fen) return null;
+    if (!searchFinal || !searchTop || !searchTop.move || searchFen !== fen) return null;
     if (suggestFocus === 'balanced') return searchTop;
     const styled = pickCandidate(searchCands, fen, side, suggestFocus, suggestCustom);
     return styled && styled.move ? styled : searchTop;
@@ -263,6 +371,7 @@
     suggestEnabled = Boolean(on);
     GM_setValue('suggest', suggestEnabled);
     if (suggestRowEl) suggestRowEl.setAttribute('aria-checked', String(suggestEnabled));
+    syncSuggestRows();
     resetKeyAction();
     if (!suggestEnabled) {
       clearSuggestion();

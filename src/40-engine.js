@@ -14,35 +14,121 @@
   let engineWasmUrl = '';
   let engineCodeUrl = '';
   let searchCands = new Map();
-  let searchCandDepth = 0;
   let searchTop = null;
+  let searchFinal = false;
+  let liveCands = new Map();
+  let liveTop = null;
+  let liveDepth = 0;
+  let altCands = new Map();
+  let altTop = null;
+  let altFinal = false;
+  let altFen = '';
+  let altSide = 'w';
   let tbToken = 0;
   let tbFen = '';
   let lastRawFen = '';
 
-  function publishSearch(topChanged) {
-    if (!searchTop) return;
-    if (evalEnabled && (evalFocus !== 'balanced' || topChanged)) {
-      const chosen = evalFocus === 'balanced'
-        ? searchTop
-        : pickCandidate(searchCands, searchFen, searchSide, evalFocus, focusCustom);
-      if (chosen) {
-        let val = chosen.val * (searchSide === 'w' ? 1 : -1);
-        if (chosen.type === 'mate') {
-          if (val === 0) val = searchSide === 'w' ? -999 : 999;
-          updateBar(null, val);
-        } else {
-          updateBar(val, null);
-        }
-      }
+  function pickFrom(cands, top, preset, custom) {
+    if (!top || !top.move) return null;
+    if (preset === 'balanced') return top;
+    return pickCandidate(cands, searchFen, searchSide, preset, custom) || top;
+  }
+
+  function publishEval() {
+    if (!liveTop || !evalEnabled) return;
+    const chosen = pickFrom(liveCands, liveTop, evalFocus, focusCustom);
+    if (!chosen) return;
+    let val = chosen.val * (searchSide === 'w' ? 1 : -1);
+    if (chosen.type === 'mate') {
+      if (val === 0) val = searchSide === 'w' ? -999 : 999;
+      updateBar(null, val);
+    } else {
+      updateBar(val, null);
     }
-    if (suggestEnabled && searchTop.move && (suggestFocus !== 'balanced' || topChanged)) {
-      const sc = suggestFocus === 'balanced'
-        ? searchTop
-        : pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);
-      if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
+  }
+
+  function publishSuggestion() {
+    if (!searchFinal || !suggestEnabled || !searchTop || !searchTop.move) return;
+    const sc = pickFrom(searchCands, searchTop, suggestFocus, suggestCustom);
+    if (sc && sc.move) setSuggestion(searchFen, sc.move, searchSide, sc);
+  }
+
+  function publishAltSuggestion() {
+    if (!suggestEnabled || !suggest2 || !altTop || !altTop.move || !altFen) return;
+    const sc = pickFrom(altCands, altTop, suggestFocus, suggestCustom);
+    if (sc && sc.move) setSuggestion2(altFen, sc.move, altSide);
+  }
+
+  function reconcileTop(cands, top, bestMove) {
+    const cur = cands.get(1) || top;
+    if (!cur || !cur.move) {
+      const c = { type: 'cp', val: 0, move: bestMove, pv: [bestMove] };
+      cands.set(1, c);
+      return c;
     }
+    if (cur.move === bestMove) return cur;
+    let picked = null;
+    for (const c of cands.values()) {
+      if (c && c.move === bestMove) { picked = c; break; }
+    }
+    if (picked) {
+      for (const [r, c] of [...cands]) if (c === picked) cands.delete(r);
+      cands.set(1, picked);
+      return picked;
+    }
+    const c = { ...cur, move: bestMove, pv: [bestMove, ...(cur.pv || []).filter((m) => m !== bestMove)] };
+    cands.set(1, c);
+    return c;
+  }
+
+  function finalizeMain() {
+    if (searchFinal) return;
+    searchCands = new Map(liveCands);
+    searchTop = liveTop;
+    searchFinal = true;
+    publishSuggestion();
     updateKeyAction();
+    armAutoMove();
+  }
+
+  function finalizeAlt() {
+    if (altFinal || !suggestEnabled || !suggest2 || suggest2Depth === evalDepth) return;
+    altCands = new Map(liveCands);
+    altTop = liveTop;
+    altFinal = true;
+    altFen = searchFen;
+    altSide = searchSide;
+    publishAltSuggestion();
+  }
+
+  function captureDepth(d) {
+    if (!lastFen || !d || searchFen !== lastFen || tbFen === lastFen) return;
+    if (d === evalDepth) finalizeMain();
+    if (d === suggest2Depth && d !== evalDepth) finalizeAlt();
+  }
+
+  function finishSearch(bestMove) {
+    const bm = bestMove && bestMove !== '(none)' && bestMove !== '0000' ? bestMove : '';
+    if (!bm) {
+      liveCands.clear();
+      liveTop = null;
+      searchCands = new Map();
+      searchTop = null;
+      searchFinal = true;
+      altCands = new Map();
+      altTop = null;
+      altFinal = false;
+      altFen = '';
+      clearAltSuggestion();
+      clearSuggestion();
+      updateKeyAction();
+      return;
+    }
+    liveTop = reconcileTop(liveCands, liveTop, bm);
+    publishEval();
+    captureDepth(liveDepth);
+    if (!searchFinal) finalizeMain();
+    if (!altFinal) finalizeAlt();
   }
 
   function onEngineLine(line) {
@@ -57,13 +143,8 @@
     if (line.startsWith('bestmove')) {
       searching = false;
       stopSent = false;
-      if (tbFen !== lastFen || !lastFen) {
-        const bm = line.split(/\s+/)[1] || '';
-        if (!bm || bm === '(none)' || bm === '0000') {
-          searchTop = null;
-          searchCands.clear();
-          clearSuggestion();
-        }
+      if (lastFen && searchFen === lastFen && tbFen !== lastFen && !pendingFen) {
+        finishSearch(line.split(/\s+/)[1] || '');
         armAutoMove();
       }
       if (pendingFen && engineWanted()) startSearch();
@@ -80,22 +161,30 @@
       const rank = mp ? parseInt(mp[1], 10) : 1;
       const dm = / depth (\d+)/.exec(line);
       const depth = dm ? parseInt(dm[1], 10) : 0;
-      if (depth < searchCandDepth) return;
-      if (depth > searchCandDepth) {
-        searchCandDepth = depth;
-        searchCands.clear();
+      if (depth < liveDepth) return;
+      if (depth > liveDepth) {
+        captureDepth(liveDepth);
+        liveDepth = depth;
+        liveCands = new Map();
+        liveTop = null;
       }
-      const prev = searchCands.get(rank);
+      const prev = liveCands.get(rank);
       const cand = {
         type,
         val: rawVal,
         move: pv[0] || ((prev && prev.move) || ''),
         pv: pv.length ? pv : ((prev && prev.pv) || []),
       };
-      searchCands.set(rank, cand);
-      if (rank === 1) searchTop = cand;
-      publishSearch(rank === 1);
+      liveCands.set(rank, cand);
+      if (rank === 1) {
+        liveTop = cand;
+        publishEval();
+      }
     }
+  }
+
+  function targetSearchDepth() {
+    return suggestEnabled && suggest2 ? Math.max(evalDepth, suggest2Depth) : evalDepth;
   }
 
   function startSearch() {
@@ -106,9 +195,17 @@
     searching = true;
     stopSent = false;
     tbFen = '';
-    searchCandDepth = 0;
-    searchCands.clear();
+    liveDepth = 0;
+    liveCands = new Map();
+    liveTop = null;
+    searchCands = new Map();
     searchTop = null;
+    searchFinal = false;
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
+    clearAltSuggestion();
     const eloOn = autoPlay && humanize && nerf;
     const need5 =
       (evalEnabled && evalFocus !== 'balanced') ||
@@ -116,7 +213,7 @@
       (autoPlay && suggestFocus !== 'balanced') ||
       (Boolean(keyPending || keyPreview) && suggestFocus !== 'balanced');
     const multi = need5 ? 5 : (autoPlay && humanize ? 2 : 1);
-    let go = 'go depth ' + evalDepth;
+    let go = 'go depth ' + targetSearchDepth();
     if (autoPlay && humanize && autoPlan && autoPlan.fen === searchFen) {
       const left = autoPlan.deadline - performance.now();
       const mtCap = Math.min(1200, 300 + 40 * evalDepth);
@@ -175,8 +272,8 @@
     const side = fen.split(' ')[1] || 'w';
     searchFen = fen;
     searchSide = side;
-    searchCandDepth = 99;
-    searchCands.clear();
+    liveDepth = 99;
+    searchCands = new Map();
     const moves = Array.isArray(data.moves) ? data.moves : [];
     for (let i = 0; i < Math.min(8, moves.length); i++) {
       const c = tbMoveCand(moves[i]);
@@ -184,9 +281,20 @@
       searchCands.set(i + 1, c);
     }
     searchTop = searchCands.get(1) || null;
+    searchFinal = true;
+    liveCands = new Map(searchCands);
+    liveTop = searchTop;
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
+    clearAltSuggestion();
     const root = tbRootCand(data, searchTop ? searchTop.move : '');
-    if (searchTop) publishSearch(true);
-    else {
+    if (searchTop) {
+      publishEval();
+      publishSuggestion();
+      updateKeyAction();
+    } else {
       if (evalEnabled) {
         const val = root.val * (side === 'w' ? 1 : -1);
         if (root.type === 'mate') updateBar(null, val); else updateBar(val, null);
@@ -237,9 +345,16 @@
     tbFen = '';
     searchFen = '';
     pendingFen = '';
-    searchCands.clear();
-    searchCandDepth = 0;
+    searchCands = new Map();
+    liveCands = new Map();
+    liveTop = null;
+    liveDepth = 0;
     searchTop = null;
+    searchFinal = false;
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
   }
 
   async function loadModelData(id) {
@@ -292,15 +407,23 @@
   }
 
   function requestEval(fen) {
+    clearAltSuggestion();
+    altCands = new Map();
+    altTop = null;
+    altFinal = false;
+    altFen = '';
     if (tbViable(fen)) {
       const token = ++tbToken;
       tbFen = fen;
       pendingFen = '';
       searchFen = fen;
       searchSide = fen.split(' ')[1] || 'w';
-      searchCandDepth = 0;
-      searchCands.clear();
+      liveDepth = 0;
+      liveCands = new Map();
+      liveTop = null;
+      searchCands = new Map();
       searchTop = null;
+      searchFinal = false;
       if (searching && !stopSent) {
         stopSent = true;
         worker.postMessage('stop');
@@ -311,6 +434,7 @@
     tbToken++;
     tbFen = '';
     pendingFen = fen;
+    searchFinal = false;
     if (!engineReady || !worker) {
       ensureEngine();
       return;

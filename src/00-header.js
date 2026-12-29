@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Knightmare
 // @namespace    knightmare
-// @version      0.13.0
+// @version      0.14.0
 // @description  Chess.com QoL sidebar, evaluation bar, 7-piece tablebase, move suggestions, threat overlay and Elo-targeted humanized auto-play. Alt+H toggles, Space plays the proposed move.
 // @match        https://www.chess.com/*
 // @run-at       document-end

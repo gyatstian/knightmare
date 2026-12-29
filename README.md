@@ -19,9 +19,9 @@ If you're not on Helium browser, you'll most likely need to use `node build.mjs 
 
 - **Sidebar** — flat chess.com-styled panel, toggled with `Alt+H`.
 - **Evaluation bar** — local Stockfish WASM with 7-piece tablebase lookup, eval bar beside the board.
-- **Engine and depth** — bundled Stockfish models; depth 12–20.
+- **Engine and depth** — bundled Stockfish models; depth 1–245 (Stockfish max `MAX_PLY` is 246).
 - **Eval presets** — Presets for how the stockfish engine plays.
-- **Move suggestion** — native chess.com arrow with verdict, full PV and move reason from the engine or tablebase.
+- **Move suggestion** — native chess.com arrow with verdict, full PV and move reason from the engine or tablebase, plus an optional second arrow at its own depth.
 - **Best-move hotkey** — configurable in the sidebar, default `Space`; plays the proposed move, or with move suggestion off reveals it first and plays it on the next press.
 - **Threats** — overlay circling hanging own pieces and arrow-ing loose enemy pieces.
 - **Auto-play** — plays the suggested move automatically, with Slow/Balanced/Fast humanizer presets, capture-aware timing, near-equal move variety, optional Elo-targeted "Nerf yourself" and optional synthetic human input.

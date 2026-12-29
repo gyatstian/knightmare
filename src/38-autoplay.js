@@ -171,7 +171,8 @@
   }
 
   function pickAutoMove(plan) {
-    if (!searchTop || !searchTop.move) return '';
+    if (!searchFinal || !searchTop || !searchTop.move) return '';
+    if (plan && searchFen !== plan.fen) return '';
     let pick = searchTop;
     if (suggestFocus !== 'balanced') {
       const styled = pickCandidate(searchCands, searchFen, searchSide, suggestFocus, suggestCustom);

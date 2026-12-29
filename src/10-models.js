@@ -20,7 +20,14 @@
     },
   };
   const DEFAULT_MODEL = 'sf19lite';
-  const DEPTHS = [12, 14, 16, 18, 20];
+  const DEPTH_MIN = 1;
+  const DEPTH_MAX = 245;
+
+  function clampDepth(value, fallback) {
+    const n = Math.round(Number(value));
+    if (value === '' || value === null || value === undefined || !Number.isFinite(n)) return fallback;
+    return Math.min(DEPTH_MAX, Math.max(DEPTH_MIN, n));
+  }
 
   let evalEnabled = GM_getValue('evalBar', true);
   let suggestEnabled = GM_getValue('suggest', true);
@@ -35,8 +42,9 @@
   nerfElo = Math.min(3190, Math.max(1320, nerfElo));
   let selectedModel = GM_getValue('model', DEFAULT_MODEL);
   if (!MODELS[selectedModel]) selectedModel = DEFAULT_MODEL;
-  let evalDepth = Number(GM_getValue('depth', 16));
-  if (!DEPTHS.includes(evalDepth)) evalDepth = 16;
+  let evalDepth = clampDepth(GM_getValue('depth', 16), 16);
+  let suggest2 = Boolean(GM_getValue('suggest2', false));
+  let suggest2Depth = clampDepth(GM_getValue('suggest2Depth', 8), 8);
 
   const HOTKEY_MODS = ['Ctrl', 'Alt', 'Shift', 'Meta'];
   const HOTKEY_MOD_CODES = new Set([
@@ -310,8 +318,31 @@
     }
   }
 
-  function setDepth(n) {
+  function setDepth(value) {
+    const n = clampDepth(value, evalDepth);
+    if (depthInput) depthInput.value = String(n);
+    if (n === evalDepth) return n;
     evalDepth = n;
     GM_setValue('depth', n);
     refreshEval();
+    return n;
+  }
+
+  function setSuggest2(on) {
+    suggest2 = Boolean(on);
+    GM_setValue('suggest2', suggest2);
+    if (suggest2RowEl) suggest2RowEl.setAttribute('aria-checked', String(suggest2));
+    syncSuggestRows();
+    if (!suggest2) clearAltSuggestion();
+    if (suggestEnabled) refreshEval();
+  }
+
+  function setSuggest2Depth(value) {
+    const n = clampDepth(value, suggest2Depth);
+    if (suggest2DepthInput) suggest2DepthInput.value = String(n);
+    if (n === suggest2Depth) return n;
+    suggest2Depth = n;
+    GM_setValue('suggest2Depth', n);
+    if (suggestEnabled && suggest2) refreshEval();
+    return n;
   }

@@ -160,6 +160,20 @@
     .pick.keybind { min-width: 96px; text-align: center; }
     .pick.keybind.wait { color: #81b64c; }
     .opt input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: #81b64c; cursor: pointer; }
+    .opt input[type="number"] {
+      flex: none;
+      width: 78px;
+      height: 30px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 6px;
+      background: #32302e;
+      color: #fff;
+      font: 600 13px/1 "Chess Sans", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      text-align: right;
+      box-sizing: border-box;
+    }
+    .opt input[type="number"]:focus-visible { outline: 2px solid #81b64c; outline-offset: -2px; }
     .opt b {
       flex: none;
       width: 36px;
@@ -333,7 +347,10 @@
   let nerfEloOpt = null;
   let nerfEloSel = null;
   let nerfEloVal = null;
-  let depthSel = null;
+  let depthInput = null;
+  let suggest2RowEl = null;
+  let suggest2DepthOpt = null;
+  let suggest2DepthInput = null;
   let moveInfoEl = null;
   let moveNameEl = null;
   let moveScoreEl = null;
@@ -342,6 +359,11 @@
   let moveInfo = null;
   let keybindBtnEl = null;
   let panelRoot = null;
+
+  function syncSuggestRows() {
+    if (suggest2RowEl) suggest2RowEl.hidden = !suggestEnabled;
+    if (suggest2DepthOpt) suggest2DepthOpt.hidden = !suggestEnabled || !suggest2;
+  }
 
   function buildPanel() {
     host = document.createElement('div');
@@ -392,6 +414,19 @@
             <span class="lbl">Move suggestion</span>
             <span class="sw" aria-hidden="true"></span>
           </button>
+          <button class="row" type="button" role="switch" data-k="suggest2" aria-checked="${suggest2}">
+            <span class="ico">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M4 19 14 9M8 9h6v6M19 4l-3 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="lbl">Second arrow</span>
+            <span class="sw" aria-hidden="true"></span>
+          </button>
+          <label class="opt suggest2-depth">
+            <span class="lbl">Second depth</span>
+            <input class="suggest2-depth-input" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Second arrow depth">
+          </label>
           <button class="row" type="button" role="switch" data-k="threat" aria-checked="${threatEnabled}">
             <span class="ico">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -470,7 +505,7 @@
           </label>
           <label class="opt">
             <span class="lbl">Depth</span>
-            <select class="pick depth" aria-label="Depth"></select>
+            <input class="depth" type="number" min="${DEPTH_MIN}" max="${DEPTH_MAX}" step="1" aria-label="Depth">
           </label>
         </div>
       </aside>`;
@@ -479,6 +514,12 @@
     rowEl.addEventListener('click', () => setEvalEnabled(!evalEnabled));
     suggestRowEl = root.querySelector('.row[data-k="suggest"]');
     suggestRowEl.addEventListener('click', () => setSuggestEnabled(!suggestEnabled));
+    suggest2RowEl = root.querySelector('.row[data-k="suggest2"]');
+    suggest2RowEl.addEventListener('click', () => setSuggest2(!suggest2));
+    suggest2DepthOpt = root.querySelector('.suggest2-depth');
+    suggest2DepthInput = root.querySelector('.suggest2-depth-input');
+    suggest2DepthInput.value = String(suggest2Depth);
+    suggest2DepthInput.addEventListener('change', () => setSuggest2Depth(suggest2DepthInput.value));
     threatRowEl = root.querySelector('.row[data-k="threat"]');
     threatRowEl.addEventListener('click', () => setThreatEnabled(!threatEnabled));
     autoRowEl = root.querySelector('.row[data-k="auto"]');
@@ -507,18 +548,11 @@
     nerfEloSel.addEventListener('input', () => { nerfEloVal.textContent = nerfEloSel.value; });
     nerfEloSel.addEventListener('change', () => setNerfElo(nerfEloSel.value));
     syncAutoRows();
+    syncSuggestRows();
 
-    depthSel = root.querySelector('.depth');
-    for (const d of DEPTHS) {
-      const o = document.createElement('option');
-      o.value = o.textContent = String(d);
-      depthSel.appendChild(o);
-    }
-    depthSel.value = String(evalDepth);
-    depthSel.addEventListener('change', () => {
-      const n = Number(depthSel.value);
-      if (DEPTHS.includes(n)) setDepth(n);
-    });
+    depthInput = root.querySelector('.depth');
+    depthInput.value = String(evalDepth);
+    depthInput.addEventListener('change', () => setDepth(depthInput.value));
 
     const bindPreset = (selCls, boxCls, getPreset, setPreset, getCustom, setCustom) => {
       const sel = root.querySelector(selCls);
